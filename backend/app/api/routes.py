@@ -37,6 +37,13 @@ def rate_limit(request: Request):
     q.append(now)
 
 
+async def read_json(request: Request):
+    try:
+        return await request.json()
+    except Exception:
+        raise err("VALIDATION_ERROR", "Invalid JSON body", "Send a valid JSON object")
+
+
 def bearer(request: Request) -> str | None:
     h = request.headers.get("authorization")
     if not h:
@@ -70,14 +77,14 @@ def healthz(db: Session = Depends(get_db)):
 
 @router.post("/api/auth/signup")
 async def signup(request: Request, db: Session = Depends(get_db)):
-    body = await request.json()
+    body = await read_json(request)
     user, token = auth_svc.signup(db, body.get("email"), body.get("password"), body.get("name"))
     return {"token": token, "user": user_out(user)}
 
 
 @router.post("/api/auth/login")
 async def login(request: Request, db: Session = Depends(get_db)):
-    body = await request.json()
+    body = await read_json(request)
     token = auth_svc.login(db, body.get("email"), body.get("password"))
     return {"token": token}
 
@@ -85,7 +92,7 @@ async def login(request: Request, db: Session = Depends(get_db)):
 @router.post("/api/eval/token")
 async def eval_token(request: Request, db: Session = Depends(get_db)):
     rate_limit(request)
-    body = await request.json()
+    body = await read_json(request)
     token = auth_svc.create_eval_user(db, body)
     return {"token": token}
 
@@ -97,7 +104,7 @@ def get_profile(user: User = Depends(current_user)):
 
 @router.put("/api/profile")
 async def put_profile(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    body = await request.json()
+    body = await read_json(request)
     if not isinstance(body, dict):
         raise err("VALIDATION_ERROR", "JSON object required")
     return user_out(auth_svc.update_profile(db, user, body))
@@ -129,13 +136,13 @@ def api_view_cart(user: User = Depends(current_user), db: Session = Depends(get_
 
 @router.post("/api/cart/items")
 async def api_add_item(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    body = await request.json()
+    body = await read_json(request)
     return cart_svc.add_to_cart(db, user, body.get("dish_id"), body.get("qty", 1))
 
 
 @router.patch("/api/cart/items/{dish_id}")
 async def api_update_item(dish_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    body = await request.json()
+    body = await read_json(request)
     return cart_svc.update_qty(db, user, dish_id, body.get("qty"))
 
 
@@ -152,7 +159,7 @@ def api_clear_cart(user: User = Depends(current_user), db: Session = Depends(get
 @router.post("/api/orders/preview")
 async def api_preview(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     try:
-        body = await request.json()
+        body = await read_json(request)
     except Exception:
         body = {}
     return orders_svc.preview_order(db, user, (body or {}).get("budget_override"))
@@ -161,7 +168,7 @@ async def api_preview(request: Request, user: User = Depends(current_user), db: 
 @router.post("/api/orders")
 async def api_place(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     try:
-        body = await request.json()
+        body = await read_json(request)
     except Exception:
         body = {}
     body = body or {}

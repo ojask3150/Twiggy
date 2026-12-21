@@ -23,6 +23,9 @@ DB defaults to SQLite (`twiggy.db`); set `DATABASE_URL=postgresql+psycopg://...`
 curl -s -X POST http://127.0.0.1:8000/api/eval/token \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru"}'
+# Windows PowerShell (curl.exe quoting is tricky; use Invoke-RestMethod):
+# $body = '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru"}'
+# Invoke-RestMethod -Method Post -Uri https://<host>/api/eval/token -ContentType 'application/json' -Body $body
 # -> {"token":"<TOKEN>"}
 
 # 2. REST example
