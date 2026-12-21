@@ -66,3 +66,5 @@ Data seeding: on startup if DB empty, and via `python -m app.ingest.seed_cli`. I
 - Orders don't persist a full event timeline for unobserved statuses; `timeline` is computed from timestamps when tracked.
 - Phase 6 (Genie agent, web UI, evals harness) intentionally not started per scope change.
 - MCP tool schemas frozen at this commit (see docs/CONTRACT.md).
+- Tests run against SQLite locally/CI; the live Render deployment runs against hosted Postgres and passed the spot-check suite (token, allergen, closed, confirmation, full order + cancel). Add a Postgres service to CI for automated Postgres coverage.
+- Render free web service sleeps on idle; keep-warm workflow pings `/healthz`. Free Postgres expires 2027-01-20.

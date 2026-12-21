@@ -35,9 +35,9 @@ curl -s "http://127.0.0.1:8000/api/restaurants?cuisine=South%20Indian&limit=3" \
 
 MCP Inspector: transport **Streamable HTTP**, URL `http://127.0.0.1:8000/mcp` (or the live URL below), header `Authorization: Bearer <TOKEN>`. All 8 tools are listed with input/output schemas and annotations.
 
-Live URL: `https://flash-startup-gmt-carey.trycloudflare.com` → MCP endpoint `https://flash-startup-gmt-carey.trycloudflare.com/mcp`
+Live URL (permanent, Render + Render Postgres): `https://twiggy-backend-pcij.onrender.com` → MCP endpoint `https://twiggy-backend-pcij.onrender.com/mcp`
 
-> Note: this live URL is a Cloudflare quick tunnel from the dev machine (active while the tunnel process runs). For a persistent URL, deploy with `render.yaml`/`Dockerfile`; the app re-seeds SQLite on boot.
+> Note: Render free web services sleep after inactivity; `.github/workflows/keepwarm.yml` pings `/healthz` every 10 minutes. The Render free Postgres instance expires 2027-01-20 (recreate/upgrade before then). Earlier Cloudflare quick tunnel is retired.
 
 ## Tests
 
