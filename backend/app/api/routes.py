@@ -67,7 +67,13 @@ def user_out(u: User) -> dict:
 
 @router.get("/healthz")
 @router.get("/health")
-def healthz(db: Session = Depends(get_db)):
+def healthz():
+    # Liveness only: must not touch the DB so keep-warm pingers don't wake Neon.
+    return {"status": "ok"}
+
+
+@router.get("/readyz")
+def readyz(db: Session = Depends(get_db)):
     try:
         db.execute(__import__("sqlalchemy").text("SELECT 1"))
         return {"status": "ok", "db": "ok"}

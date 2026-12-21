@@ -403,4 +403,6 @@ def test_c02_qty_50_boundary(client, h):
 
 def test_healthz(client):
     r = client.get("/healthz")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+    r = client.get("/readyz")
     assert r.status_code == 200 and r.json()["db"] == "ok"

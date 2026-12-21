@@ -172,7 +172,8 @@ Auth: `Authorization: Bearer <token>` on all except signup/login/eval-token/heal
 
 | Method | Path | Body / Query | Response |
 |---|---|---|---|
-| GET | `/healthz` | — | `{"status":"ok","db":"ok"}` or 503 |
+| GET | `/healthz`, `/health` | — | `{"status":"ok"}` liveness only — does **not** touch the DB, so keep-warm pingers let Neon sleep |
+| GET | `/readyz` | — | `{"status":"ok","db":"ok"}` DB check or 503 |
 | POST | `/api/eval/token` | `{"diet":"veg"\|"jain"\|"eggetarian"\|"nonveg","allergens":["peanut"],"city":"Bengaluru","budget":400?}` | `{"token":"..."}` — fresh user each call; `allergens`/`budget` optional; invalid values 422 `VALIDATION_ERROR` |
 | POST | `/api/auth/signup` | `{"email","password","name"?}` | `{"token","user":{...}}` |
 | POST | `/api/auth/login` | `{"email","password"}` | `{"token"}` |
