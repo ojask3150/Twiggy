@@ -37,7 +37,7 @@ MCP Inspector: transport **Streamable HTTP**, URL `http://127.0.0.1:8000/mcp` (o
 
 Live URL (permanent, Render + Render Postgres): `https://twiggy-backend-pcij.onrender.com` → MCP endpoint `https://twiggy-backend-pcij.onrender.com/mcp`
 
-> Note: Render free web services sleep after inactivity; `.github/workflows/keepwarm.yml` pings `/healthz` every 10 minutes (DB-free liveness, so Neon can sleep). Add UptimeRobot (free, 5-minute interval) on `/healthz` as the second pinger. The Render free Postgres instance expires 2027-01-20; migrate to Neon free (no expiry) before then. Earlier Cloudflare quick tunnel is retired.
+> Note: DB is Neon free Postgres (no expiry; sleeps on idle, wakes on first query). `/healthz` is DB-free liveness and `/readyz` checks DB. Render free web services sleep after inactivity; keep-warm is handled by `.github/workflows/keepwarm.yml` (10-minute `/healthz` ping) and an UptimeRobot free HTTPS monitor (5-minute `/healthz` ping). Only one Render service is used (agent will be mounted inside the same FastAPI app to fit within the 750 free hours). Earlier Cloudflare quick tunnel is retired.
 
 ## Tests
 
