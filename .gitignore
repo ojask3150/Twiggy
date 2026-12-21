@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.db
+pytest.out
+uv.log
+uv.err
+.env
+node_modules/
+twiggy_genie_v1/
+twiggy_data_brief.md
+twiggy_edge_cases_and_agent_brief.md
+twiggy_genie_hackathon_plan.md
+cloudflared.*

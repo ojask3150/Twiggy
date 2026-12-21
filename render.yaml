@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: twiggy-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r ../requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: TWIGGY_DATA_DIR
+        value: ../data
+      - key: PYTHON_VERSION
+        value: 3.12.7
