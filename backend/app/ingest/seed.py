@@ -39,6 +39,8 @@ def seed(db: Session) -> dict:
         obj.injection_suspected = suspected
         db.add(obj)
 
+    db.flush()
+
     for d in dishes:
         allergens = [str(a).strip().lower() for a in (d.get("allergens") or [])]
         bad = set(allergens) - set(ALLERGENS)
