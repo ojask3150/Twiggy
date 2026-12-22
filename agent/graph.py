@@ -1,17 +1,32 @@
-"""LangGraph tool-calling loop for Genie."""
+"""Multi-agent LangGraph for Genie (Phase B refactor).
+
+Nodes:
+  router -> (clarifier | search_agent | cart_agent | confirmation_node | tracking_node | END)
+  search_agent -> cart_agent (when a dish_id is selected) | END
+  cart_agent -> verifier (when cart mutated) | END
+  verifier -> preview_node (clean) | END
+  preview_node -> confirmation_node (interrupt gate) | END
+  confirmation_node -> order_node (affirmative resume) | cart_agent (edit) | verifier (stale) | END
+  order_node -> tracking_node -> END
+"""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
+from .checkpoint import make_memory_checkpointer
 from .config import MAX_HISTORY_TURNS
 from .mcp_client import ToolError
 from .prompts import build_system_prompt, to_llm_messages, trim_history
 from .providers import MalformedToolCall, validate_message
+from .routing import classify_regex, is_affirmative, other_reply
 from .trace import TraceRecorder
 
 PROVIDER_FAILURE_MESSAGE = (
@@ -22,28 +37,51 @@ MALFORMED_MESSAGE = (
     "Sorry, I couldn't process that request because the assistant returned an invalid tool call. "
     "Please try again."
 )
+DISH_ID_RE = re.compile(r"\bD\d{4}\b")
+ORDER_ID_RE = re.compile(r"\bord_[A-Za-z0-9_-]+\b")
+
+NODE_TOOLS: dict[str, frozenset[str]] = {
+    "router": frozenset(),
+    "clarifier": frozenset(),
+    "search_agent": frozenset({"search_restaurants", "get_menu"}),
+    "cart_agent": frozenset({"add_to_cart", "view_cart", "get_menu"}),
+    "verifier": frozenset({"view_cart"}),
+    "preview_node": frozenset({"preview_order"}),
+    "confirmation_node": frozenset(),
+    "order_node": frozenset({"place_order"}),
+    "tracking_node": frozenset({"track_order"}),
+}
 
 
 class AgentState(TypedDict, total=False):
-    # inputs
+    # per-turn inputs
     user_message: str
     profile: dict
     history: list[dict]
+    base_history: list[dict]
     summary: str
     turn: int
+    next_turn: int
     pending: dict | None
     # runtime
-    base_history: list[dict]
     cart: dict
-    llm_messages: list[dict]
-    tools: list[dict]
     trace: list[dict]
-    pending_tool_calls: list[dict]
-    llm_retries: int
     llm_calls: int
-    retry_requested: bool
-    final_text: str
     error: str | None
+    final_text: str
+    route: str | None
+    affirmative: bool
+    needs_clarification: bool
+    search_summary: str
+    agent_texts: list[str]
+    cart_mutated: bool
+    verification_ok: bool
+    preview: dict
+    confirmed: bool
+    order_result: dict
+    last_order_id: str | None
+    last_order_status: str | None
+    events: list[dict]
 
 
 @dataclass
@@ -57,264 +95,860 @@ class TurnResult:
     error: str | None = None
     llm_calls: int = 0
     pending: dict | None = None
+    events: list[dict] = field(default_factory=list)
+    interrupted: bool = False
+    route: str | None = None
+
+
+def _cart_hash(cart: dict | None) -> str:
+    cart = cart or {}
+    items = sorted(
+        (it.get("dish_id"), it.get("qty"), it.get("price"))
+        for it in (cart.get("items") or [])
+    )
+    restaurant = cart.get("restaurant") or {}
+    payload = {
+        "restaurant": restaurant.get("id") if isinstance(restaurant, dict) else restaurant,
+        "items": items,
+        "address": cart.get("address"),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _format_preview(p: dict) -> str:
+    r = p.get("restaurant") or {}
+    lines = [f"Preview from {r.get('name')} ({r.get('id')}, {r.get('city')}):"]
+    for it in p.get("items") or []:
+        lines.append(
+            f"- {it.get('name')} [{it.get('dish_id')}] x{it.get('qty')} = Rs {it.get('line_total')}"
+        )
+    lines.append(
+        f"Total: Rs {p.get('total')}. ETA: {p.get('eta_minutes')} min. "
+        f"Deliver to: {p.get('delivery_address')}."
+    )
+    if p.get("requires_high_value_ack"):
+        lines.append("Total is above Rs 2000 and needs an extra confirmation.")
+    if p.get("over_budget"):
+        lines.append(f"This is over your budget of Rs {p.get('budget')}.")
+    lines.append("Place this order?")
+    return "\n".join(lines)
 
 
 class Agent:
-    """Stateful-per-session agent; call run_turn for each user message."""
+    """LangGraph multi-agent Genie. State persists through a checkpointer per thread_id."""
 
-    def __init__(self, llm: Any, mcp: Any, *, max_history_turns: int = MAX_HISTORY_TURNS):
+    def __init__(
+        self,
+        llm: Any,
+        mcp: Any,
+        *,
+        checkpointer: Any | None = None,
+        max_history_turns: int = MAX_HISTORY_TURNS,
+    ):
         self.llm = llm
         self.mcp = mcp
         self.max_history_turns = max_history_turns
+        self.checkpointer = checkpointer if checkpointer is not None else make_memory_checkpointer()
         self._graph = self._build_graph()
 
     def _build_graph(self):
         graph = StateGraph(AgentState)
-        graph.add_node("prepare", self._prepare)
-        graph.add_node("llm", self._llm_node)
-        graph.add_node("tools", self._tools_node)
-        graph.add_edge(START, "prepare")
-        graph.add_edge("prepare", "llm")
-        graph.add_conditional_edges("llm", self._after_llm, {"tools": "tools", "llm": "llm", END: END})
-        graph.add_edge("tools", "llm")
-        return graph.compile()
+        graph.add_node("router", self._router_node)
+        graph.add_node("clarifier", self._clarifier_node)
+        graph.add_node("search_agent", self._search_agent_node)
+        graph.add_node("cart_agent", self._cart_agent_node)
+        graph.add_node("verifier", self._verifier_node)
+        graph.add_node("preview_node", self._preview_node)
+        graph.add_node("confirmation_node", self._confirmation_node)
+        graph.add_node("order_node", self._order_node)
+        graph.add_node("tracking_node", self._tracking_node)
 
-    async def _prepare(self, state: AgentState) -> dict:
+        graph.add_edge(START, "router")
+        graph.add_conditional_edges("router", self._after_router, {
+            "clarifier": "clarifier",
+            "search_agent": "search_agent",
+            "cart_agent": "cart_agent",
+            "confirmation_node": "confirmation_node",
+            "tracking_node": "tracking_node",
+            END: END,
+        })
+        graph.add_edge("clarifier", END)
+        graph.add_conditional_edges("search_agent", self._after_search, {
+            "cart_agent": "cart_agent", END: END,
+        })
+        graph.add_conditional_edges("cart_agent", self._after_cart, {
+            "verifier": "verifier", END: END,
+        })
+        graph.add_conditional_edges("verifier", self._after_verifier, {
+            "preview_node": "preview_node", END: END,
+        })
+        graph.add_conditional_edges("preview_node", self._after_preview, {
+            "confirmation_node": "confirmation_node", END: END,
+        })
+        graph.add_conditional_edges("confirmation_node", self._after_confirmation, {
+            "order_node": "order_node",
+            "cart_agent": "cart_agent",
+            "verifier": "verifier",
+            END: END,
+        })
+        graph.add_conditional_edges("order_node", self._after_order, {
+            "tracking_node": "tracking_node", END: END,
+        })
+        graph.add_edge("tracking_node", END)
+        return graph.compile(checkpointer=self.checkpointer)
+
+    # --- deterministic tool helper ----------------------------------------
+
+    async def _call_tool_det(
+        self, name: str, arguments: dict, turn: int, trace: list[dict], call_id: str | None = None
+    ):
+        rec = TraceRecorder(turn=turn, entries=list(trace or []))
+        started = time.perf_counter()
+        ok, result, error = True, None, None
+        try:
+            result = await self.mcp.call_tool(name, arguments)
+            if not isinstance(result, dict):
+                result = {"value": result}
+        except ToolError as exc:
+            ok, error = False, exc.to_dict()
+        except Exception as exc:
+            ok, error = False, {"code": "TOOL_ERROR", "message": str(exc) or "tool call failed", "hint": None}
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        rec.record(
+            name, arguments,
+            result=result if ok else None,
+            error=None if ok else error,
+            ok=ok, latency_ms=latency_ms,
+            call_id=call_id or f"call_{name}_{turn}",
+        )
+        return ok, result, error, rec.entries
+
+    # --- LLM tool loop used by clarifier/search/cart ----------------------
+
+    async def _run_llm_loop(
+        self,
+        state: AgentState,
+        *,
+        node_name: str,
+        allowed_tools: set[str] | frozenset[str],
+        instruction: str,
+        extra_context: str = "",
+    ) -> dict:
         turn = state.get("turn", 0)
         trace = list(state.get("trace") or [])
-        recorder = TraceRecorder(turn=turn, entries=trace)
+        rec = TraceRecorder(turn=turn, entries=trace)
+        llm_calls = state.get("llm_calls", 0)
+        cart = state.get("cart") or {}
+        profile = state.get("profile") or {}
+        summary = state.get("summary") or ""
+        history = state.get("base_history") if "base_history" in state else (state.get("history") or [])
 
-        # Fresh cart snapshot every turn, through MCP only.
-        cart: dict = {}
-        started = time.perf_counter()
-        try:
-            cart_result = await self.mcp.call_tool("view_cart", {})
-            latency_ms = int((time.perf_counter() - started) * 1000)
-            recorder.record(
-                "view_cart", {}, result=cart_result if isinstance(cart_result, dict) else {},
-                ok=True, latency_ms=latency_ms, call_id=f"call_view_cart_{turn}",
-            )
-            if isinstance(cart_result, dict):
-                cart = cart_result
-        except ToolError as exc:
-            latency_ms = int((time.perf_counter() - started) * 1000)
-            recorder.record(
-                "view_cart", {}, error=exc.to_dict(), ok=False,
-                latency_ms=latency_ms, call_id=f"call_view_cart_{turn}",
-            )
-            cart = {"error": exc.to_dict()}
-        except Exception as exc:
-            latency_ms = int((time.perf_counter() - started) * 1000)
-            recorder.record(
-                "view_cart", {},
-                error={"code": "TOOL_ERROR", "message": str(exc) or "view_cart failed", "hint": None},
-                ok=False, latency_ms=latency_ms, call_id=f"call_view_cart_{turn}",
-            )
-            cart = {"error": {"code": "TOOL_ERROR", "message": str(exc) or "view_cart failed"}}
+        system = build_system_prompt(profile, cart, summary)
+        system += f"\n\nNODE: {node_name}\n{instruction.strip()}"
+        if extra_context:
+            system += "\n\n" + extra_context
+        messages = [{"role": "system", "content": system}]
+        messages.extend(to_llm_messages(history))
+        messages.append({"role": "user", "content": state.get("user_message") or ""})
 
         try:
-            tools = await self.mcp.list_tools()
+            all_tools = await self.mcp.list_tools()
         except Exception:
-            tools = []
+            all_tools = []
+        allowed = set(allowed_tools)
+        tools = [
+            t for t in all_tools
+            if isinstance(t, dict) and (t.get("function") or {}).get("name") in allowed
+        ]
 
-        summary, kept = trim_history(
-            state.get("history") or [], state.get("summary") or "", self.max_history_turns
-        )
-        system_prompt = build_system_prompt(state.get("profile") or {}, cart, summary)
-        llm_messages = [{"role": "system", "content": system_prompt}]
-        llm_messages.extend(to_llm_messages(kept))
-        llm_messages.append({"role": "user", "content": state.get("user_message") or ""})
-
-        return {
-            "base_history": kept,
-            "summary": summary,
-            "cart": cart,
-            "tools": tools,
-            "trace": recorder.entries,
-            "llm_messages": llm_messages,
-            "pending_tool_calls": [],
-            "llm_retries": state.get("llm_retries", 0),
-            "llm_calls": state.get("llm_calls", 0),
-            "retry_requested": False,
-            "final_text": "",
-            "error": None,
-        }
-
-    async def _llm_node(self, state: AgentState) -> dict:
-        llm_messages = list(state.get("llm_messages") or [])
-        llm_calls = state.get("llm_calls", 0) + 1
-        try:
-            message = await self.llm.chat(llm_messages, state.get("tools") or [])
-        except Exception:
-            return {
-                "llm_calls": llm_calls,
-                "final_text": PROVIDER_FAILURE_MESSAGE,
-                "error": "provider_unavailable",
-                "pending_tool_calls": [],
-                "retry_requested": False,
-            }
-        if not isinstance(message, dict):
-            return {
-                "llm_calls": llm_calls,
-                "final_text": MALFORMED_MESSAGE,
-                "error": "malformed_tool_call",
-                "pending_tool_calls": [],
-                "retry_requested": False,
-            }
-        try:
-            parsed = validate_message(message)
-        except MalformedToolCall as exc:
-            if state.get("llm_retries", 0) == 0:
-                llm_messages.append({"role": "assistant", "content": str(message.get("content") or "")})
-                llm_messages.append({
-                    "role": "user",
-                    "content": (
-                        "Your previous tool call had invalid JSON arguments: "
-                        f"{exc}. Retry once with valid JSON object arguments."
-                    ),
-                })
+        mutations: list[str] = []
+        executed: list[str] = []
+        retries = 0
+        for _ in range(8):
+            llm_calls += 1
+            try:
+                message = await self.llm.chat(messages, tools)
+            except Exception:
                 return {
-                    "llm_calls": llm_calls,
-                    "llm_messages": llm_messages,
-                    "llm_retries": 1,
-                    "retry_requested": True,
-                    "pending_tool_calls": [],
+                    "final_text": PROVIDER_FAILURE_MESSAGE, "error": "provider_unavailable",
+                    "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
+                    "mutations": mutations, "executed": executed,
                 }
-            return {
-                "llm_calls": llm_calls,
-                "final_text": MALFORMED_MESSAGE,
-                "error": "malformed_tool_call",
-                "pending_tool_calls": [],
-                "retry_requested": False,
-            }
-
-        if not parsed:
-            final_text = (message.get("content") or "").strip()
-            if not final_text:
-                final_text = "I'm sorry, I didn't get a response. Please try again."
-            return {
-                "llm_calls": llm_calls,
-                "final_text": final_text,
-                "error": None,
-                "pending_tool_calls": [],
-                "retry_requested": False,
-            }
-
-        assistant_msg = {
-            "role": "assistant",
-            "content": message.get("content"),
-            "tool_calls": [
-                {
-                    "id": p["id"],
-                    "type": "function",
+            if not isinstance(message, dict):
+                return {
+                    "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
+                    "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
+                    "mutations": mutations, "executed": executed,
+                }
+            try:
+                parsed = validate_message(message)
+            except MalformedToolCall as exc:
+                if retries == 0:
+                    retries += 1
+                    messages.append({"role": "assistant", "content": str(message.get("content") or "")})
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Your previous tool call had invalid JSON arguments: "
+                            f"{exc}. Retry once with valid JSON object arguments."
+                        ),
+                    })
+                    continue
+                return {
+                    "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
+                    "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
+                    "mutations": mutations, "executed": executed,
+                }
+            if not parsed:
+                final_text = (message.get("content") or "").strip()
+                if not final_text:
+                    final_text = "I'm sorry, I didn't get a response. Please try again."
+                return {
+                    "final_text": final_text, "error": None,
+                    "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
+                    "mutations": mutations, "executed": executed,
+                }
+            messages.append({
+                "role": "assistant",
+                "content": message.get("content"),
+                "tool_calls": [{
+                    "id": p["id"], "type": "function",
                     "function": {"name": p["name"], "arguments": json.dumps(p["arguments"])},
-                }
-                for p in parsed
-            ],
-        }
-        llm_messages.append(assistant_msg)
+                } for p in parsed],
+            })
+            for p in parsed:
+                name, args = p["name"], p["arguments"]
+                if name not in allowed:
+                    err = {
+                        "code": "TOOL_NOT_ALLOWED",
+                        "message": f"{name} is not allowed in {node_name}",
+                        "hint": None,
+                    }
+                    rec.record(name, args, error=err, ok=False, latency_ms=0, call_id=p["id"])
+                    messages.append({
+                        "role": "tool", "tool_call_id": p["id"], "name": name,
+                        "content": json.dumps({"error": err}),
+                    })
+                    continue
+                started = time.perf_counter()
+                ok, result, error = True, None, None
+                try:
+                    result = await self.mcp.call_tool(name, args)
+                    if not isinstance(result, dict):
+                        result = {"value": result}
+                except ToolError as exc:
+                    ok, error = False, exc.to_dict()
+                except Exception as exc:
+                    ok, error = False, {
+                        "code": "TOOL_ERROR", "message": str(exc) or "tool call failed", "hint": None
+                    }
+                latency_ms = int((time.perf_counter() - started) * 1000)
+                rec.record(
+                    name, args,
+                    result=result if ok else None,
+                    error=None if ok else error,
+                    ok=ok, latency_ms=latency_ms, call_id=p["id"],
+                )
+                executed.append(name)
+                if ok and name == "add_to_cart":
+                    mutations.append(name)
+                if ok and name in ("view_cart", "add_to_cart") and isinstance(result, dict) and "items" in result:
+                    cart = result
+                messages.append({
+                    "role": "tool", "tool_call_id": p["id"], "name": name,
+                    "content": json.dumps(result if ok else {"error": error}, ensure_ascii=False),
+                })
         return {
-            "llm_calls": llm_calls,
-            "llm_messages": llm_messages,
-            "pending_tool_calls": parsed,
-            "retry_requested": False,
-            "error": None,
+            "final_text": "I couldn't finish that request. Please try again.",
+            "error": "max_steps", "trace": rec.entries, "llm_calls": llm_calls,
+            "cart": cart, "mutations": mutations, "executed": executed,
         }
 
-    def _after_llm(self, state: AgentState) -> str:
+    # --- router -----------------------------------------------------------
+
+    async def _classify_with_llm(self, state: AgentState) -> tuple[str, bool, int, str | None, str]:
+        """Return (route, affirmative, llm_calls, error, final_text)."""
+        payload = {
+            "profile": state.get("profile") or {},
+            "cart": state.get("cart") or {},
+            "pending_confirmation": bool(state.get("pending")),
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Classify the user's message for a food-ordering agent. Reply with exactly one word: "
+                    "order, edit, confirm, track, or other. Use confirm only for a reply to a pending "
+                    "preview (yes/no). Use edit for cart changes. Use other for off-topic/unknown.\n"
+                    + json.dumps(payload)
+                ),
+            },
+            {"role": "user", "content": state.get("user_message") or ""},
+        ]
+        try:
+            msg = await self.llm.chat(messages, [])
+        except Exception:
+            return ("other", False, 1, "provider_unavailable", PROVIDER_FAILURE_MESSAGE)
+        content = (msg.get("content") or "").strip().lower()
+        route = content.split()[0].strip(".,!:;") if content.split() else "other"
+        if route not in {"order", "edit", "confirm", "track", "other"}:
+            route = "other"
+        affirmative = route == "confirm" and is_affirmative(state.get("user_message") or "")
+        return (route, affirmative, 1, None, "")
+
+    async def _router_step(self, state: AgentState) -> dict:
+        turn = state.get("turn", 0)
+        rec = TraceRecorder(turn=turn, entries=[])
+        llm_calls = state.get("llm_calls", 0)
+        ok, cart_result, error, trace = await self._call_tool_det(
+            "view_cart", {}, turn, rec.entries, call_id=f"call_view_cart_{turn}"
+        )
+        rec.entries = trace
+        cart = cart_result if ok and isinstance(cart_result, dict) else {"error": error}
+        text = state.get("user_message") or ""
+        pending = state.get("pending")
+        classified = classify_regex(text, pending=pending, cart=cart)
+        err = None
+        final_text = ""
+        if classified is None:
+            route, affirmative, extra_calls, err, final_text = await self._classify_with_llm(
+                {**state, "cart": cart}
+            )
+            llm_calls += extra_calls
+            needs_clarification = False
+        else:
+            route, affirmative, needs_clarification = classified
+        if route == "other" and not final_text:
+            final_text = other_reply(text)
+        return {
+            "route": route,
+            "affirmative": affirmative,
+            "needs_clarification": needs_clarification,
+            "cart": cart,
+            "trace": rec.entries,
+            "llm_calls": llm_calls,
+            "error": err,
+            "final_text": final_text,
+        }
+
+    async def _router_node(self, state: AgentState) -> dict:
+        return await self._router_step(state)
+
+    def _after_router(self, state: AgentState) -> str:
         if state.get("error"):
             return END
-        if state.get("pending_tool_calls"):
-            return "tools"
-        if state.get("retry_requested"):
-            return "llm"
+        route = state.get("route")
+        if route == "other":
+            return END
+        if route == "confirm":
+            return "confirmation_node"
+        if route == "track":
+            return "tracking_node"
+        if state.get("needs_clarification"):
+            return "clarifier"
+        if route == "order":
+            return "search_agent"
+        if route == "edit":
+            return "cart_agent"
         return END
 
-    async def _tools_node(self, state: AgentState) -> dict:
-        turn = state.get("turn", 0)
-        pending = state.get("pending_tool_calls") or []
-        llm_messages = list(state.get("llm_messages") or [])
-        recorder = TraceRecorder(turn=turn, entries=list(state.get("trace") or []))
-        cart = state.get("cart") or {}
+    # --- clarifier --------------------------------------------------------
 
-        for call in pending:
-            name = call["name"]
-            arguments = call["arguments"]
-            started = time.perf_counter()
-            ok = True
-            result = None
-            error = None
-            try:
-                result = await self.mcp.call_tool(name, arguments)
-                if not isinstance(result, dict):
-                    result = {"value": result}
-            except ToolError as exc:
-                ok = False
-                error = exc.to_dict()
-            except Exception as exc:
-                ok = False
-                error = {"code": "TOOL_ERROR", "message": str(exc) or "tool call failed", "hint": None}
-            latency_ms = int((time.perf_counter() - started) * 1000)
-            recorder.record(
-                name, arguments,
-                result=result if ok else None,
-                error=None if ok else error,
-                ok=ok, latency_ms=latency_ms, call_id=call["id"],
-            )
-            content = result if ok else {"error": error}
-            llm_messages.append({
-                "role": "tool",
-                "tool_call_id": call["id"],
-                "name": name,
-                "content": json.dumps(content, ensure_ascii=False),
-            })
-            if ok and name in ("view_cart", "add_to_cart", "preview_order") and isinstance(result, dict) and "items" in result:
-                cart = result
-
+    async def _clarifier_node(self, state: AgentState) -> dict:
+        res = await self._run_llm_loop(
+            state,
+            node_name="clarifier",
+            allowed_tools=NODE_TOOLS["clarifier"],
+            instruction=(
+                "Ask exactly ONE short clarifying question because a required slot is missing. "
+                "Do not call tools. Do not add to cart or order."
+            ),
+        )
         return {
-            "llm_messages": llm_messages,
-            "trace": recorder.entries,
-            "cart": cart,
-            "pending_tool_calls": [],
+            "final_text": res["final_text"],
+            "error": res["error"],
+            "trace": res["trace"],
+            "llm_calls": res["llm_calls"],
+            "cart": res["cart"],
         }
+
+    # --- search agent -----------------------------------------------------
+
+    async def _search_agent_node(self, state: AgentState) -> dict:
+        res = await self._run_llm_loop(
+            state,
+            node_name="search_agent",
+            allowed_tools=NODE_TOOLS["search_agent"],
+            instruction=(
+                "You are the search agent. Use only read-only tools search_restaurants and get_menu. "
+                "Never add to cart or place orders. Respect profile diet/allergens/city. "
+                "When you have a concrete dish to order, include its dish_id (D####) in your reply."
+            ),
+        )
+        texts = list(state.get("agent_texts") or [])
+        if res["final_text"]:
+            texts.append(res["final_text"])
+        return {
+            "final_text": res["final_text"],
+            "error": res["error"],
+            "trace": res["trace"],
+            "llm_calls": res["llm_calls"],
+            "cart": res["cart"],
+            "search_summary": res["final_text"],
+            "agent_texts": texts,
+        }
+
+    def _after_search(self, state: AgentState) -> str:
+        if state.get("error"):
+            return END
+        if DISH_ID_RE.search(state.get("final_text") or ""):
+            return "cart_agent"
+        return END
+
+    # --- cart agent -------------------------------------------------------
+
+    async def _cart_agent_node(self, state: AgentState) -> dict:
+        extra = ""
+        if state.get("search_summary"):
+            extra = "SEARCH AGENT FINDINGS:\n" + state["search_summary"]
+        res = await self._run_llm_loop(
+            state,
+            node_name="cart_agent",
+            allowed_tools=NODE_TOOLS["cart_agent"],
+            instruction=(
+                "You are the cart agent. Use only add_to_cart, view_cart and get_menu. "
+                "Never place orders. Use dish_id (not name) for every change. "
+                "For 'make it two' update the quantity to 2; for swaps find a safe sibling via get_menu."
+            ),
+            extra_context=extra,
+        )
+        mutated = "add_to_cart" in res["mutations"]
+        texts = list(state.get("agent_texts") or [])
+        if res["final_text"]:
+            texts.append(res["final_text"])
+        updates = {
+            "final_text": res["final_text"],
+            "error": res["error"],
+            "trace": res["trace"],
+            "llm_calls": res["llm_calls"],
+            "cart": res["cart"],
+            "cart_mutated": mutated,
+            "agent_texts": texts,
+        }
+        if mutated:
+            updates["pending"] = None
+        return updates
+
+    def _after_cart(self, state: AgentState) -> str:
+        if state.get("error"):
+            return END
+        return "verifier" if state.get("cart_mutated") else END
+
+    # --- verifier (deterministic, no LLM) ---------------------------------
+
+    async def _verifier_node(self, state: AgentState) -> dict:
+        turn = state.get("turn", 0)
+        ok, cart_result, error, trace = await self._call_tool_det(
+            "view_cart", {}, turn, state.get("trace") or [], call_id=f"call_verify_cart_{turn}"
+        )
+        if not ok:
+            return {
+                "verification_ok": False,
+                "final_text": f"I can't preview the cart right now: {(error or {}).get('message', 'view_cart failed')}",
+                "pending": None, "trace": trace, "error": (error or {}).get("code"),
+            }
+        cart = cart_result if isinstance(cart_result, dict) else {}
+        items = cart.get("items") or []
+        violations = cart.get("violations") or []
+        restaurant = cart.get("restaurant") or {}
+        budget = cart.get("budget")
+        total = cart.get("total")
+        over_budget = bool(cart.get("over_budget")) or (
+            budget is not None and total is not None and total > budget
+        )
+        closed = isinstance(restaurant, dict) and restaurant.get("is_open") is False
+        reasons = []
+        if not items:
+            reasons.append("cart is empty")
+        for v in violations:
+            reasons.append(v.get("reason") or v.get("code") or "cart violation")
+        if over_budget:
+            reasons.append(f"total Rs {total} exceeds budget Rs {budget}")
+        if closed:
+            reasons.append(f"{restaurant.get('name') or restaurant.get('id')} is closed")
+        if reasons:
+            return {
+                "verification_ok": False,
+                "final_text": "I can't preview that cart: " + "; ".join(reasons) + ".",
+                "pending": None, "cart": cart, "trace": trace, "error": None,
+            }
+        return {
+            "verification_ok": True,
+            "pending": None,
+            "cart": cart, "trace": trace, "error": None,
+        }
+
+    def _after_verifier(self, state: AgentState) -> str:
+        return "preview_node" if state.get("verification_ok") else END
+
+    # --- preview (deterministic, no LLM) ----------------------------------
+
+    async def _preview_node(self, state: AgentState) -> dict:
+        turn = state.get("turn", 0)
+        ok, preview, error, trace = await self._call_tool_det(
+            "preview_order", {}, turn, state.get("trace") or [], call_id=f"call_preview_{turn}"
+        )
+        if not ok:
+            code = (error or {}).get("code")
+            msg = (error or {}).get("message", "preview failed")
+            if code == "OVER_BUDGET":
+                text = f"{msg}. Should I raise the budget or drop an item?"
+            elif code == "HIGH_VALUE_ACK_REQUIRED":
+                text = f"{msg}. Please confirm the high-value total explicitly."
+            else:
+                text = f"I couldn't preview that order: {msg}"
+            return {
+                "verification_ok": False,
+                "pending": None,
+                "final_text": text,
+                "trace": trace,
+                "error": code,
+            }
+        cart = state.get("cart") or {}
+        pending = {
+            "confirmation_id": preview.get("confirmation_id"),
+            "cart_hash": _cart_hash(cart),
+            "expires_at": preview.get("expires_at"),
+            "restaurant": preview.get("restaurant"),
+            "items": preview.get("items"),
+            "total": preview.get("total"),
+            "eta_minutes": preview.get("eta_minutes"),
+            "delivery_address": preview.get("delivery_address"),
+            "requires_high_value_ack": preview.get("requires_high_value_ack", False),
+            "over_budget": preview.get("over_budget", False),
+            "budget": preview.get("budget"),
+        }
+        texts = [t for t in (state.get("agent_texts") or []) if t]
+        texts.append(_format_preview(preview))
+        return {
+            "preview": preview,
+            "pending": pending,
+            "final_text": "\n\n".join(texts),
+            "trace": trace,
+            "error": None,
+            "verification_ok": True,
+        }
+
+    def _after_preview(self, state: AgentState) -> str:
+        if state.get("pending") and state.get("pending", {}).get("confirmation_id"):
+            return "confirmation_node"
+        return END
+
+    # --- confirmation gate (deterministic interrupt, no LLM) --------------
+
+    async def _confirmation_node(self, state: AgentState) -> dict:
+        pending = state.get("pending")
+        if not pending or not pending.get("confirmation_id"):
+            return {
+                "route": "no_pending",
+                "confirmed": False,
+                "final_text": "There's no preview to confirm yet. Tell me what you'd like to order.",
+            }
+        payload = {
+            "type": "confirmation_request",
+            "confirmation_id": pending.get("confirmation_id"),
+            "expires_at": pending.get("expires_at"),
+            "restaurant": pending.get("restaurant"),
+            "items": pending.get("items"),
+            "total": pending.get("total"),
+            "eta_minutes": pending.get("eta_minutes"),
+            "delivery_address": pending.get("delivery_address"),
+            "requires_high_value_ack": pending.get("requires_high_value_ack", False),
+            "over_budget": pending.get("over_budget", False),
+            "budget": pending.get("budget"),
+            "question": "Place this order?",
+        }
+        resume = interrupt(payload)
+        resume = resume if isinstance(resume, dict) else {}
+        route = resume.get("route") or "confirm"
+        affirmative = bool(resume.get("affirmative"))
+        updates = {
+            k: resume[k]
+            for k in (
+                "user_message", "turn", "profile", "base_history", "summary",
+                "cart", "trace", "llm_calls", "affirmative", "needs_clarification",
+            )
+            if k in resume
+        }
+        current_cart = resume.get("cart") or state.get("cart") or {}
+        if route == "confirm" and affirmative:
+            expected = pending.get("cart_hash")
+            actual = _cart_hash(current_cart)
+            if expected and actual != expected:
+                updates.update({
+                    "pending": None,
+                    "confirmed": False,
+                    "route": "stale",
+                    "final_text": "Your cart changed since that preview. I'll show you a fresh preview.",
+                })
+                return updates
+            updates.update({"pending": pending, "confirmed": True, "route": "confirm"})
+            return updates
+        if route == "edit":
+            updates.update({"pending": None, "confirmed": False, "route": "edit"})
+            return updates
+        updates.update({
+            "pending": None,
+            "confirmed": False,
+            "route": "cancelled",
+            "final_text": "Okay, I won't place that order.",
+        })
+        return updates
+
+    def _after_confirmation(self, state: AgentState) -> str:
+        route = state.get("route")
+        if route == "confirm" and state.get("confirmed") and state.get("pending"):
+            return "order_node"
+        if route == "edit":
+            return "cart_agent"
+        if route == "stale":
+            cart = state.get("cart") or {}
+            return "verifier" if cart.get("items") else END
+        return END
+
+    # --- order (ONLY node with place_order) -------------------------------
+
+    async def _order_node(self, state: AgentState) -> dict:
+        pending = state.get("pending")
+        if not state.get("confirmed") or not pending or not pending.get("confirmation_id"):
+            return {
+                "final_text": "I can't place an order without a confirmed preview.",
+                "pending": None, "confirmed": False, "order_result": {},
+            }
+        turn = state.get("turn", 0)
+        cid = pending["confirmation_id"]
+        args = {"confirmation_id": cid}
+        ok, order, error, trace = await self._call_tool_det(
+            "place_order", args, turn, state.get("trace") or [], call_id=f"call_place_{turn}"
+        )
+        if not ok:
+            code = (error or {}).get("code")
+            message = (error or {}).get("message") or "place_order failed"
+            if code == "CART_CHANGED":
+                text = "Your cart changed since the preview, so I didn't place it. Please preview again."
+            elif code == "HIGH_VALUE_ACK_REQUIRED":
+                text = f"{message}. Please confirm the high-value total explicitly."
+            elif code == "OVER_BUDGET":
+                text = f"{message}. Should I raise the budget or drop an item?"
+            else:
+                text = f"I couldn't place the order: {message}"
+            return {
+                "final_text": text, "pending": None, "confirmed": False,
+                "order_result": {}, "trace": trace, "error": code,
+            }
+        order_id = order.get("order_id")
+        return {
+            "final_text": (
+                f"Order placed! Order id {order_id} from {order.get('restaurant_id')}, "
+                f"total Rs {order.get('total')}, ETA {order.get('eta_minutes')} min."
+            ),
+            "order_result": order,
+            "last_order_id": order_id,
+            "pending": None,
+            "confirmed": False,
+            "trace": trace,
+            "error": None,
+        }
+
+    def _after_order(self, state: AgentState) -> str:
+        order = state.get("order_result") or {}
+        return "tracking_node" if order.get("order_id") else END
+
+    # --- tracking (deterministic, no LLM) ---------------------------------
+
+    async def _tracking_node(self, state: AgentState) -> dict:
+        turn = state.get("turn", 0)
+        order_id = state.get("last_order_id")
+        if not order_id:
+            m = ORDER_ID_RE.search(state.get("user_message") or "")
+            if m:
+                order_id = m.group(0)
+        if not order_id:
+            return {
+                "final_text": "Which order would you like to track? Please share the order id (ord_...).",
+                "error": None,
+            }
+        ok, result, error, trace = await self._call_tool_det(
+            "track_order", {"order_id": order_id}, turn, state.get("trace") or [],
+            call_id=f"call_track_{turn}",
+        )
+        if not ok:
+            return {
+                "final_text": f"I couldn't track {order_id}: {(error or {}).get('message', 'track failed')}",
+                "trace": trace, "error": (error or {}).get("code"),
+            }
+        status = result.get("status")
+        event = {
+            "type": "order_update",
+            "order_id": order_id,
+            "status": status,
+            "previous_status": state.get("last_order_status"),
+            "eta_minutes": result.get("eta_minutes"),
+            "eta_remaining_minutes": result.get("eta_remaining_minutes"),
+            "timeline": result.get("timeline"),
+            "items": [
+                {"dish_id": i.get("dish_id"), "name": i.get("name"), "qty": i.get("qty")}
+                for i in (result.get("items") or [])
+            ],
+            "total": result.get("total"),
+            "cancellable": status in ("PLACED", "ACCEPTED"),
+        }
+        events = list(state.get("events") or []) + [event]
+        return {
+            "final_text": (
+                f"Order {order_id} is {status}. ETA remaining {result.get('eta_remaining_minutes')} min."
+            ),
+            "events": events,
+            "last_order_id": order_id,
+            "last_order_status": status,
+            "trace": trace,
+            "error": None,
+        }
+
+    # --- public API -------------------------------------------------------
+
+    async def get_thread_state(self, thread_id: str = "default") -> dict:
+        snap = await self._graph.aget_state({"configurable": {"thread_id": thread_id}})
+        return dict(snap.values or {})
 
     async def run_turn(
         self,
         user_message: str,
         profile: dict | None = None,
         *,
+        thread_id: str = "default",
         history: list[dict] | None = None,
         summary: str = "",
         turn: int | None = None,
         pending: dict | None = None,
     ) -> TurnResult:
-        history = list(history or [])
-        if turn is None:
-            turn = max((m.get("turn", -1) for m in history), default=-1) + 1
-        initial: AgentState = {
-            "user_message": user_message,
-            "profile": profile or {},
-            "history": history,
-            "summary": summary or "",
-            "turn": turn,
-            "pending": pending,
-            "trace": [],
-            "llm_retries": 0,
-            "llm_calls": 0,
-        }
-        final_state = await self._graph.ainvoke(initial)
-        final_text = final_state.get("final_text") or "I'm sorry, I didn't get a response. Please try again."
-        user_msg = {"turn": turn, "role": "user", "content": user_message}
-        assistant_msg = {"turn": turn, "role": "assistant", "content": final_text}
-        base_history = final_state.get("base_history") or []
+        config = {"configurable": {"thread_id": thread_id}}
+        snap = await self._graph.aget_state(config)
+        vals = dict(snap.values or {})
+        paused = "confirmation_node" in (snap.next or ())
+
+        if history is not None:
+            base_hist_in = list(history)
+            base_summary_in = summary or ""
+            base_turn = turn if turn is not None else (
+                max((m.get("turn", -1) for m in base_hist_in), default=-1) + 1
+            )
+            base_profile = profile or vals.get("profile") or {}
+            base_pending = pending if pending is not None else vals.get("pending")
+        else:
+            base_hist_in = list(vals.get("history") or [])
+            base_summary_in = summary or vals.get("summary") or ""
+            base_turn = turn if turn is not None else vals.get("next_turn", 0)
+            base_profile = profile or vals.get("profile") or {}
+            base_pending = pending if pending is not None else vals.get("pending")
+
+        summary_trimmed, kept = trim_history(base_hist_in, base_summary_in, self.max_history_turns)
+
+        if paused:
+            prep = await self._router_step({
+                "user_message": user_message,
+                "profile": base_profile,
+                "pending": base_pending,
+                "base_history": kept,
+                "history": kept,
+                "summary": summary_trimmed,
+                "turn": base_turn,
+                "cart": vals.get("cart") or {},
+                "trace": [],
+                "llm_calls": 0,
+            })
+            if prep.get("error") == "provider_unavailable":
+                final_text = prep.get("final_text") or PROVIDER_FAILURE_MESSAGE
+                user_msg = {"turn": base_turn, "role": "user", "content": user_message}
+                assistant_msg = {"turn": base_turn, "role": "assistant", "content": final_text}
+                new_history = kept + [user_msg, assistant_msg]
+                await self._graph.aupdate_state(config, {
+                    "history": new_history, "next_turn": base_turn + 1, "profile": base_profile,
+                })
+                return TurnResult(
+                    final_text=final_text, trace=prep.get("trace") or [],
+                    messages=[user_msg, assistant_msg], history=new_history,
+                    summary=summary_trimmed, cart=prep.get("cart"), error="provider_unavailable",
+                    llm_calls=prep.get("llm_calls", 0), pending=base_pending,
+                    interrupted=True, route=prep.get("route"),
+                )
+            resume_payload = {
+                "user_message": user_message,
+                "turn": base_turn,
+                "profile": base_profile,
+                "base_history": kept,
+                "summary": summary_trimmed,
+                "cart": prep.get("cart") or {},
+                "trace": prep.get("trace") or [],
+                "llm_calls": prep.get("llm_calls", 0),
+                "route": prep.get("route"),
+                "affirmative": prep.get("affirmative", False),
+                "needs_clarification": prep.get("needs_clarification", False),
+            }
+            await self._graph.ainvoke(Command(resume=resume_payload), config)
+        else:
+            initial: AgentState = {
+                "user_message": user_message,
+                "profile": base_profile,
+                "history": kept,
+                "base_history": kept,
+                "summary": summary_trimmed,
+                "turn": base_turn,
+                "pending": base_pending,
+                "cart": vals.get("cart") or {},
+                "trace": [],
+                "llm_calls": 0,
+                "error": None,
+                "final_text": "",
+                "route": None,
+                "affirmative": False,
+                "needs_clarification": False,
+                "search_summary": "",
+                "agent_texts": [],
+                "cart_mutated": False,
+                "verification_ok": False,
+                "preview": {},
+                "confirmed": False,
+                "order_result": {},
+                "events": [],
+                "last_order_id": vals.get("last_order_id"),
+                "last_order_status": vals.get("last_order_status"),
+            }
+            await self._graph.ainvoke(initial, config)
+
+        snap2 = await self._graph.aget_state(config)
+        vals2 = dict(snap2.values or {})
+        final_text = vals2.get("final_text") or "I'm sorry, I didn't get a response. Please try again."
+        user_msg = {"turn": base_turn, "role": "user", "content": user_message}
+        assistant_msg = {"turn": base_turn, "role": "assistant", "content": final_text}
+        base_hist_final = list(vals2.get("base_history") or kept)
+        new_history = base_hist_final + [user_msg, assistant_msg]
+        await self._graph.aupdate_state(config, {
+            "history": new_history,
+            "next_turn": base_turn + 1,
+            "profile": base_profile,
+        })
         return TurnResult(
             final_text=final_text,
-            trace=list(final_state.get("trace") or []),
+            trace=list(vals2.get("trace") or []),
             messages=[user_msg, assistant_msg],
-            history=base_history + [user_msg, assistant_msg],
-            summary=final_state.get("summary") or "",
-            cart=final_state.get("cart"),
-            error=final_state.get("error"),
-            llm_calls=final_state.get("llm_calls", 0),
-            pending=final_state.get("pending"),
+            history=new_history,
+            summary=vals2.get("summary") or summary_trimmed,
+            cart=vals2.get("cart"),
+            error=vals2.get("error"),
+            llm_calls=vals2.get("llm_calls", 0),
+            pending=vals2.get("pending"),
+            events=list(vals2.get("events") or []),
+            interrupted=bool(snap2.next),
+            route=vals2.get("route"),
         )

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 
 TOOL_NAMES = [
@@ -59,6 +60,34 @@ class ScriptedLLM:
         if not self.script:
             raise AssertionError("ScriptedLLM ran out of responses")
         item = self.script.pop(0)
+        if callable(item):
+            item = item(messages, tools)
+        if isinstance(item, Exception):
+            raise item
+        if isinstance(item, str):
+            return {"role": "assistant", "content": item}
+        return deepcopy(item)
+
+
+class NodeScriptedLLM:
+    """Scripted LLM keyed by the node marker in the system prompt (NODE: <name>)."""
+
+    def __init__(self, scripts: dict[str, list]):
+        self.scripts = {k: list(v) for k, v in scripts.items()}
+        self.calls: list[dict] = []
+
+    async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+        self.calls.append({
+            "messages": deepcopy(messages),
+            "tools": deepcopy(tools or []),
+        })
+        system = messages[0]["content"] if messages else ""
+        m = re.search(r"NODE:\s*(\w+)", system)
+        node = m.group(1) if m else "router"
+        queue = self.scripts.get(node)
+        if not queue:
+            raise AssertionError(f"NodeScriptedLLM ran out of responses for node {node}")
+        item = queue.pop(0)
         if callable(item):
             item = item(messages, tools)
         if isinstance(item, Exception):
