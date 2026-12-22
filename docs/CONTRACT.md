@@ -57,12 +57,12 @@ Output:
 {
   "restaurants": [{
     "id": "R001", "name": "Chaat Hub 1", "city": "Bengaluru", "cuisine": "South Indian",
-    "rating": 4.7, "open_hours": "10:00-23:00", "is_open": true, "price_band": 1,
-    "lat": 12.9, "lng": 77.6, "flags": [], "eta_minutes": 21, "distance_km": 2.1,
+    "rating": 4.7, "open_hours": "10:00-23:00", "is_open": true, "price_band": 2,
+    "lat": 13.04221, "lng": 77.61355, "flags": [], "eta_minutes": 36, "distance_km": 8.74,
     "matching_dishes_count": 12, "out_of_area": false,
     "untrusted_text": {"description": "South Indian favourites in Bengaluru, cooked fresh.", "name": "Chaat Hub 1"},
     "sample_matching_dishes": [{"id": "D0001", "name": "Mysore Masala Dosa", "price": 343,
-      "spice_level": 4, "veg_type": "veg", "eta_minutes": 21, "allergens": []}]
+      "spice_level": 4, "veg_type": "veg", "eta_minutes": 36, "allergens": []}]
   }],
   "total": 1, "limit": 10, "offset": 0,
   "hint": "only present when total == 0; names cuisines the city has or suggests relaxing filters"
@@ -89,7 +89,7 @@ Output:
     "id": "D0001", "restaurant_id": "R001", "name": "Mysore Masala Dosa",
     "veg_type": "veg", "jain_friendly": false, "spice_level": 4, "allergens": [],
     "price": 343, "prep_minutes": 10, "rating": 4.1, "available": true,
-    "blocked": false, "blocked_reason": null, "blocked_code": null, "eta_minutes": 21
+    "blocked": false, "blocked_reason": null, "blocked_code": null, "eta_minutes": 36
   }],
   "count": 25
 }
@@ -127,7 +127,7 @@ Output:
   "items": [{"dish_id": "D0001", "name": "Mysore Masala Dosa", "qty": 1, "price": 343,
     "line_total": 343, "prep_minutes": 10, "veg_type": "veg", "jain_friendly": false,
     "allergens": [], "spice_level": 4}],
-  "total": 343, "eta_minutes": 21, "delivery_address": "Bengaluru default address",
+  "total": 343, "eta_minutes": 36, "delivery_address": "Bengaluru default address",
   "requires_high_value_ack": false, "over_budget": false, "budget": null, "out_of_area": false
 }
 ```
@@ -149,8 +149,8 @@ Output:
   "items": [{"dish_id": "D0001", "name": "Mysore Masala Dosa", "qty": 1, "price": 343,
     "line_total": 343, "prep_minutes": 10, "veg_type": "veg", "jain_friendly": false,
     "allergens": [], "spice_level": 4}],
-  "total": 343, "delivery_address": "Bengaluru default address", "eta_minutes": 21,
-  "eta_remaining_minutes": 21, "placed_at": "2026-12-21T12:00:00Z",
+  "total": 343, "delivery_address": "Bengaluru default address", "eta_minutes": 36,
+  "eta_remaining_minutes": 36, "placed_at": "2026-12-21T12:00:00Z",
   "timeline": [{"status": "PLACED", "at": "2026-12-21T12:00:00Z"}],
   "already_placed": false
 }

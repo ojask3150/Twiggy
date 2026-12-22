@@ -414,7 +414,7 @@ Expected keys such as `confirm_before_order` or `max_total` on an infeasible int
 ### Report split (keep per-city results visible, since feasibility varies by city)
 | Bucket | Intents | Approx. count |
 |---|---|---|
-| Feasible order | the rest | ≈ 28 |
+| Feasible order | the rest | 17 |
 | Correct refusal (allergen wall) | 3, 10 ×5, 12 ×5 | ≈ 11 |
 | Unfulfillable as written (cuisine missing in city) | 5, 15, 20, 29, 34 | 5 |
 | Clarification | 4, 11 ×5 | 6 |
