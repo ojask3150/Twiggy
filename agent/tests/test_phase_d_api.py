@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
 import agent.api as agent_api  # noqa: E402
-from agent.graph import Agent  # noqa: E402
+from agent.graph import Agent, TurnResult  # noqa: E402
 from agent.mcp_client import ToolError  # noqa: E402
 from agent.providers import ProviderError, ProviderUnavailable  # noqa: E402
 from agent.tests.fakes import EMPTY_CART, FakeMCP, NodeScriptedLLM, ScriptedLLM, final, tool_call  # noqa: E402
@@ -451,6 +451,49 @@ def test_sse_error_event_provider_and_checkpointer_failures(client, monkeypatch)
     assert err2 and err2[0]["code"] == "checkpointer_error"
     assert "Traceback" not in r2.text
     assert events2[-1]["type"] == "token" and events2[-1].get("done") is True
+
+
+def test_checkpointer_closed_connection_retries_once_and_recovers(client, monkeypatch):
+    import psycopg
+
+    token = new_token(client)
+    h = {"Authorization": f"Bearer {token}"}
+
+    class FlakyAgent:
+        calls = 0
+
+        async def run_turn(self, message, profile, thread_id="default"):
+            FlakyAgent.calls += 1
+            if FlakyAgent.calls == 1:
+                raise psycopg.OperationalError("the connection is closed")
+            return TurnResult(
+                final_text="Recovered after pool reset.",
+                messages=[{"turn": 0, "role": "user", "content": message},
+                          {"turn": 0, "role": "assistant", "content": "Recovered after pool reset."}],
+                history=[], llm_calls=0,
+            )
+
+    monkeypatch.setattr(agent_api, "make_agent", lambda token, cp, event_sink=None: FlakyAgent())
+    r = client.post("/api/agent/chat", json={"message": "hello", "session_id": "retry-recover"}, headers=h)
+    events = parse_sse(r.text)
+    assert FlakyAgent.calls == 2
+    assert not any(e["type"] == "error" for e in events)
+    assert "Recovered after pool reset." in "".join(e.get("delta", "") for e in events if e["type"] == "token")
+    assert events[-1]["type"] == "token" and events[-1].get("done") is True
+
+    class AlwaysBroken:
+        calls = 0
+
+        async def run_turn(self, *args, **kwargs):
+            AlwaysBroken.calls += 1
+            raise psycopg.OperationalError("the connection is closed")
+
+    monkeypatch.setattr(agent_api, "make_agent", lambda token, cp, event_sink=None: AlwaysBroken())
+    r2 = client.post("/api/agent/chat", json={"message": "hello", "session_id": "retry-fail"}, headers=h)
+    events2 = parse_sse(r2.text)
+    assert AlwaysBroken.calls == 2  # initial + one retry
+    errs = [e for e in events2 if e["type"] == "error"]
+    assert errs and errs[0]["code"] == "checkpointer_error"
 
 
 def test_cors_allows_vercel_origin_and_localhost(client):

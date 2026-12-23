@@ -112,32 +112,64 @@ def test_agent_exposes_safe_provider_error_code():
     assert res.final_text == PROVIDER_FAILURE_MESSAGE
 
 
-def test_async_postgres_checkpointer_runs_setup(monkeypatch):
+def test_make_postgres_pool_uses_neon_safe_settings(monkeypatch):
+    import psycopg_pool
     import agent.checkpoint as cpmod
 
+    original_check = psycopg_pool.AsyncConnectionPool.check_connection
+    captured = {}
+
+    class FakePool:
+        check_connection = original_check
+
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(psycopg_pool, "AsyncConnectionPool", FakePool)
+    cpmod.make_postgres_pool("postgresql+psycopg://u:p@h/db")
+    from psycopg.rows import dict_row
+    assert captured["conninfo"] == "postgresql://u:p@h/db"
+    assert captured["min_size"] == 1 and captured["max_size"] == 5
+    assert captured["open"] is False
+    assert captured["kwargs"]["autocommit"] is True
+    assert captured["kwargs"]["row_factory"] is dict_row
+    assert captured["kwargs"]["prepare_threshold"] is None
+    assert captured["check"] is original_check
+    assert captured["max_idle"] == 120.0 and captured["max_lifetime"] == 600.0
+    assert captured["timeout"] == 15.0
+
+
+def test_async_postgres_checkpointer_uses_pool_and_runs_setup(monkeypatch):
+    import agent.checkpoint as cpmod
+    import langgraph.checkpoint.postgres.aio as pg_aio
+
+    events = []
+
+    class FakePool:
+        async def open(self, *, wait=False, timeout=30.0):
+            events.append(("open", wait, timeout))
+
+        async def close(self):
+            events.append(("close",))
+
     class FakeSaver:
-        setup_called = False
+        def __init__(self, pool):
+            self.pool = pool
+            events.append(("saver_init", pool))
 
         async def setup(self):
-            self.setup_called = True
+            events.append(("setup",))
 
-    class FakeCM:
-        def __init__(self, url):
-            self.url = url
-            self.saver = FakeSaver()
-
-        async def __aenter__(self):
-            return self.saver
-
-        async def __aexit__(self, *args):
-            return False
-
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-    monkeypatch.setattr(AsyncPostgresSaver, "from_conn_string",
-                        classmethod(lambda cls, url, **kw: FakeCM(url)))
+    fake_pool = FakePool()
+    monkeypatch.setattr(cpmod, "make_postgres_pool", lambda url: fake_pool)
+    monkeypatch.setattr(pg_aio, "AsyncPostgresSaver", FakeSaver)
 
     async def go():
-        async with cpmod.postgres_checkpointer_async("postgresql+psycopg://u:p@h/db") as saver:
-            assert saver.setup_called is True
+        async with cpmod.postgres_checkpointer_async("postgresql://u:p@h/db") as saver:
+            assert isinstance(saver, FakeSaver) and saver.pool is fake_pool
 
     run(go())
+    assert events[0] == ("open", True, 15.0)
+    assert ("saver_init", fake_pool) in events
+    assert ("setup",) in events
+    assert events[-1] == ("close",)

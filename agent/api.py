@@ -249,7 +249,22 @@ def make_agent(token: str, checkpointer, event_sink=None):
 
 def _is_checkpointer_error(exc: Exception) -> bool:
     text = f"{type(exc).__module__}.{type(exc).__name__} {exc}".lower()
-    return any(k in text for k in ("checkpoint", "postgres", "psycopg", "neon", "database", "connection pool"))
+    return any(k in text for k in (
+        "checkpoint", "postgres", "psycopg", "neon", "database",
+        "connection pool", "connection is closed",
+    ))
+
+
+def _is_retryable_checkpointer_error(exc: Exception) -> bool:
+    if _is_checkpointer_error(exc):
+        return True
+    try:
+        import psycopg
+        if isinstance(exc, psycopg.OperationalError):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
@@ -269,8 +284,38 @@ async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
             runtime.emit({"type": "token", "message_id": "msg_error", "delta": "", "done": True})
             return
         try:
-            agent = make_agent(token, cp, runtime.emit)
-            result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+            result = None
+            for attempt in range(2):
+                try:
+                    agent = make_agent(token, cp, runtime.emit)
+                    result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+                    break
+                except Exception as exc:
+                    if attempt == 0 and _is_retryable_checkpointer_error(exc):
+                        logger.warning(
+                            "checkpointer connection error; resetting pool and retrying once "
+                            "session=%s user=%s err=%s",
+                            runtime.session_id, user_id, type(exc).__name__,
+                        )
+                        try:
+                            await _close_checkpointer()
+                            cp = await _ensure_checkpointer()
+                        except Exception:
+                            logger.exception(
+                                "checkpointer reset failed session=%s user=%s",
+                                runtime.session_id, user_id,
+                            )
+                        continue
+                    code = "checkpointer_error" if _is_checkpointer_error(exc) else "agent_error"
+                    logger.exception("agent turn failed session=%s user=%s code=%s", runtime.session_id, user_id, code)
+                    runtime.emit({
+                        "type": "error", "code": code,
+                        "message": "Sorry, I couldn't complete that request.",
+                        "hint": "Try again shortly",
+                    })
+                    runtime.emit({"type": "token", "message_id": "msg_error", "delta": PROVIDER_FAILURE_MESSAGE})
+                    runtime.emit({"type": "token", "message_id": "msg_error", "delta": "", "done": True})
+                    return
         except Exception as exc:
             code = "checkpointer_error" if _is_checkpointer_error(exc) else "agent_error"
             logger.exception("agent turn failed session=%s user=%s code=%s", runtime.session_id, user_id, code)

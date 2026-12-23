@@ -9,7 +9,7 @@ if url.startswith("postgres://"):
 elif url.startswith("postgresql://"):
     url = "postgresql+psycopg://" + url[len("postgresql://"):]
 connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True, future=True)
+engine = create_engine(url, connect_args=connect_args, pool_pre_ping=True, pool_recycle=300, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
