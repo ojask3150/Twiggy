@@ -39,6 +39,56 @@ Live URL (permanent, Render + Render Postgres): `https://twiggy-backend-pcij.onr
 
 > Note: DB is Neon free Postgres (no expiry; sleeps on idle, wakes on first query). `/healthz` is DB-free liveness and `/readyz` checks DB. Render free web services sleep after inactivity; keep-warm is handled by `.github/workflows/keepwarm.yml` (10-minute `/healthz` ping) and an UptimeRobot free HTTPS monitor (5-minute `/healthz` ping). Only one Render service is used (agent will be mounted inside the same FastAPI app to fit within the 750 free hours). Earlier Cloudflare quick tunnel is retired.
 
+## Agent graph
+
+Generated from `graph.get_graph().draw_mermaid()` (also saved at `docs/agent_graph.mmd`).
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	router(router)
+	clarifier(clarifier)
+	search_agent(search_agent)
+	cart_agent(cart_agent)
+	verifier(verifier)
+	preview_node(preview_node)
+	confirmation_node(confirmation_node)
+	order_node(order_node)
+	tracking_node(tracking_node)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> router;
+	cart_agent -.-> __end__;
+	cart_agent -.-> verifier;
+	confirmation_node -.-> __end__;
+	confirmation_node -.-> cart_agent;
+	confirmation_node -.-> order_node;
+	confirmation_node -.-> verifier;
+	order_node -.-> __end__;
+	order_node -.-> tracking_node;
+	preview_node -.-> __end__;
+	preview_node -.-> confirmation_node;
+	router -.-> __end__;
+	router -.-> cart_agent;
+	router -.-> clarifier;
+	router -.-> confirmation_node;
+	router -.-> search_agent;
+	router -.-> tracking_node;
+	search_agent -.-> __end__;
+	search_agent -.-> cart_agent;
+	verifier -.-> __end__;
+	verifier -.-> preview_node;
+	clarifier --> __end__;
+	tracking_node --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+```
+
 ## Tests
 
 ```bash
@@ -53,6 +103,8 @@ Dataset validator: `python scripts/validate_dataset.py` → green.
 - `docs/CONTRACT.md` — frozen MCP tool schemas, REST endpoints, `/api/eval/token`, error codes + hints.
 - `docs/SSE_EVENTS.md` — draft SSE event contract for the Phase 6 agent/frontend.
 - `ARCHITECTURE.md` — diagram, domain rules, guardrail layers, open-item decisions.
+- `docs/agent_graph.mmd` — Mermaid diagram generated from `graph.get_graph().draw_mermaid()`.
+- `docs/TRACE_FORMAT.md` — canonical agent trace/messages format.
 - `docs/dataset_notes.md`, `docs/intent_classification.md`, `docs/DATA_BRIEF.md`, `docs/EDGE_CASES.md`, `docs/PLAN.md`.
 
 ## Deploy notes

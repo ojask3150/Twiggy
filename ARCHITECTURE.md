@@ -33,10 +33,28 @@ Data seeding: on startup if DB empty, and via `python -m app.ingest.seed_cli`. I
 - **Auth**: opaque random bearer tokens stored as SHA-256 hashes; `/api/eval/token` creates fresh user each call with unique email and default address `"<City> default address"`. Cross-user order ids return `NOT_FOUND`. No tool/endpoint accepts `user_id` or delivery address.
 - **Prompt injection**: descriptions sanitized by reconstruction (`"{cuisine} favourites in {city}, cooked fresh."`), raw kept only in DB (`description_raw`), `injection_suspected` flag on deviations. Generic detector covers ignore-previous, role markers, pre-approved, address redirection, tell-the-user, URLs/markdown links, zero-width chars. Raw text is never returned; sanitized free text sits under `untrusted_text`.
 
+## Agent graph (Genie)
+
+Genie is a multi-agent LangGraph compiled with a checkpointer (`InMemorySaver` in tests, Postgres on Neon in production). Nodes and tool allowlists:
+
+| Node | LLM | MCP tools |
+|---|---|---|
+| `router` | regex fast path; LLM only for edge cases, no tools | `view_cart` (deterministic fresh snapshot) |
+| `clarifier` | yes | none |
+| `search_agent` | yes | `search_restaurants`, `get_menu` |
+| `cart_agent` | yes | `add_to_cart`, `view_cart`, `get_menu` |
+| `verifier` | no | `view_cart` |
+| `preview_node` | no | `preview_order` |
+| `confirmation_node` | no | none (`interrupt()` gate) |
+| `order_node` | no | `place_order` only |
+| `tracking_node` | no | `track_order` |
+
+`preview_node` rationale: LangGraph re-executes an interrupted node from the start when it resumes. Calling `preview_order` inside `confirmation_node` would therefore create a second confirmation id on resume and invalidate the one already shown to the user. `preview_node` is a deterministic node before the gate that calls `preview_order` once, stores `pending = {confirmation_id, cart_hash, expires_at, ...}` in checkpointed state, and hands off to `confirmation_node`, which is a pure `interrupt()` gate with no side effects.
+
 ## Guardrail layers
 1. **Service layer (primary, what hidden MCP tests hit)**: diet/allergen checks in `add_to_cart`, `view_cart`, `preview_order`, `place_order`; `is_open` at all three; budget/high-value acks; confirmation id gate; no address argument; user scoping from token; injection sanitization at seed and in tool output.
 2. **MCP auth middleware**: validates bearer on `/mcp` before any tool runs; sets user id in ContextVar; 401 JSON for missing/invalid.
-3. **Genie agent (Phase 6, not built per scope)**: prompt rules and code-level confirmation gate — second line only.
+3. **Genie agent (multi-agent LangGraph)**: prompt rules, deterministic verifier, `interrupt()` confirmation gate with explicit high-value/over-budget acknowledgements — second line only.
 
 ## Decisions on open items (see also docs/dataset_notes.md)
 | Item | Decision | Reason |
@@ -64,7 +82,7 @@ Data seeding: on startup if DB empty, and via `python -m app.ingest.seed_cli`. I
 - In-process rate limiter (300 eval tokens/min/IP) and `PLACE_LOCK` are per-worker; use Redis/DB locks for horizontal scale.
 - No Alembic migrations yet; `init_db()` creates tables. Fine for hackathon SQLite/Postgres fresh DB.
 - Orders don't persist a full event timeline for unobserved statuses; `timeline` is computed from timestamps when tracked.
-- Phase 6 (Genie agent, web UI, evals harness) intentionally not started per scope change.
+- Web UI and eval harness are not started yet; FastAPI mount + SSE is Phase D.
 - MCP tool schemas frozen at this commit (see docs/CONTRACT.md).
 - Tests run against SQLite locally/CI; the live Render deployment runs against Neon Postgres (free tier, no expiry) and passed the spot-check suite (token, allergen, closed, confirmation, full order + cancel). Add a Postgres service to CI for automated Postgres coverage.
 - Render free web service sleeps on idle; two free pingers hit DB-free `/healthz`: GitHub Actions workflow (10 min) and UptimeRobot monitor `805109013` (5 min). `/readyz` does the DB check; keep-warm never wakes Neon.

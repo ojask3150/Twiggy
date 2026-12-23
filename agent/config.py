@@ -42,3 +42,4 @@ OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.
 LLM_TIMEOUT_SECONDS = float(os.environ.get("LLM_TIMEOUT_SECONDS", "60"))
 LLM_TEMPERATURE = 0.0
 MAX_HISTORY_TURNS = int(os.environ.get("MAX_HISTORY_TURNS", "30"))
+MAX_AGENT_STEPS = int(os.environ.get("MAX_AGENT_STEPS", "8"))

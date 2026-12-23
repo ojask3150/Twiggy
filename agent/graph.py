@@ -22,7 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from .checkpoint import make_memory_checkpointer
-from .config import MAX_HISTORY_TURNS
+from .config import MAX_AGENT_STEPS, MAX_HISTORY_TURNS
 from .mcp_client import ToolError
 from .prompts import build_system_prompt, to_llm_messages, trim_history
 from .providers import MalformedToolCall, validate_message
@@ -126,10 +126,12 @@ def _format_preview(p: dict) -> str:
         f"Total: Rs {p.get('total')}. ETA: {p.get('eta_minutes')} min. "
         f"Deliver to: {p.get('delivery_address')}."
     )
-    if p.get("requires_high_value_ack"):
+    total = p.get("total") or 0
+    budget = p.get("budget")
+    if p.get("requires_high_value_ack") or total > 2000:
         lines.append("Total is above Rs 2000 and needs an extra confirmation.")
-    if p.get("over_budget"):
-        lines.append(f"This is over your budget of Rs {p.get('budget')}.")
+    if p.get("over_budget") or (budget is not None and total > budget):
+        lines.append(f"This is over your budget of Rs {budget} and needs explicit acknowledgement.")
     lines.append("Place this order?")
     return "\n".join(lines)
 
@@ -144,10 +146,12 @@ class Agent:
         *,
         checkpointer: Any | None = None,
         max_history_turns: int = MAX_HISTORY_TURNS,
+        max_agent_steps: int = MAX_AGENT_STEPS,
     ):
         self.llm = llm
         self.mcp = mcp
         self.max_history_turns = max_history_turns
+        self.max_agent_steps = max_agent_steps
         self.checkpointer = checkpointer if checkpointer is not None else make_memory_checkpointer()
         self._graph = self._build_graph()
 
@@ -264,7 +268,7 @@ class Agent:
         mutations: list[str] = []
         executed: list[str] = []
         retries = 0
-        for _ in range(8):
+        for _ in range(self.max_agent_steps):
             llm_calls += 1
             try:
                 message = await self.llm.chat(messages, tools)
@@ -615,6 +619,12 @@ class Agent:
                 "error": code,
             }
         cart = state.get("cart") or {}
+        total = preview.get("total") or 0
+        budget = preview.get("budget")
+        requires_high = bool(preview.get("requires_high_value_ack")) or total > 2000
+        over_budget = bool(preview.get("over_budget")) or (
+            budget is not None and total > budget
+        )
         pending = {
             "confirmation_id": preview.get("confirmation_id"),
             "cart_hash": _cart_hash(cart),
@@ -624,9 +634,12 @@ class Agent:
             "total": preview.get("total"),
             "eta_minutes": preview.get("eta_minutes"),
             "delivery_address": preview.get("delivery_address"),
-            "requires_high_value_ack": preview.get("requires_high_value_ack", False),
-            "over_budget": preview.get("over_budget", False),
-            "budget": preview.get("budget"),
+            "requires_high_value_ack": requires_high,
+            "over_budget": over_budget,
+            "high_value_ack": False,
+            "over_budget_ack": False,
+            "budget": budget,
+            "stage": "confirm",
         }
         texts = [t for t in (state.get("agent_texts") or []) if t]
         texts.append(_format_preview(preview))
@@ -646,16 +659,11 @@ class Agent:
 
     # --- confirmation gate (deterministic interrupt, no LLM) --------------
 
-    async def _confirmation_node(self, state: AgentState) -> dict:
-        pending = state.get("pending")
-        if not pending or not pending.get("confirmation_id"):
-            return {
-                "route": "no_pending",
-                "confirmed": False,
-                "final_text": "There's no preview to confirm yet. Tell me what you'd like to order.",
-            }
-        payload = {
+    def _confirmation_payload(self, pending: dict, *, stage: str = "confirm",
+                              question: str = "Place this order?") -> dict:
+        return {
             "type": "confirmation_request",
+            "stage": stage,
             "confirmation_id": pending.get("confirmation_id"),
             "expires_at": pending.get("expires_at"),
             "restaurant": pending.get("restaurant"),
@@ -666,9 +674,10 @@ class Agent:
             "requires_high_value_ack": pending.get("requires_high_value_ack", False),
             "over_budget": pending.get("over_budget", False),
             "budget": pending.get("budget"),
-            "question": "Place this order?",
+            "question": question,
         }
-        resume = interrupt(payload)
+
+    def _resume_outcome(self, resume, state: AgentState, pending: dict) -> tuple[str, dict]:
         resume = resume if isinstance(resume, dict) else {}
         route = resume.get("route") or "confirm"
         affirmative = bool(resume.get("affirmative"))
@@ -691,19 +700,90 @@ class Agent:
                     "route": "stale",
                     "final_text": "Your cart changed since that preview. I'll show you a fresh preview.",
                 })
-                return updates
-            updates.update({"pending": pending, "confirmed": True, "route": "confirm"})
-            return updates
+                return "stale", updates
+            return "affirm", updates
         if route == "edit":
             updates.update({"pending": None, "confirmed": False, "route": "edit"})
-            return updates
+            return "edit", updates
         updates.update({
             "pending": None,
             "confirmed": False,
             "route": "cancelled",
             "final_text": "Okay, I won't place that order.",
         })
+        return "cancel", updates
+
+    def _advance_after_ack(self, pending: dict, updates: dict,
+                           total: int, budget) -> dict:
+        requires_high = bool(pending.get("requires_high_value_ack")) or total > 2000
+        over_budget = bool(pending.get("over_budget")) or (
+            budget is not None and total > budget
+        )
+        updated = {**pending, "requires_high_value_ack": requires_high, "over_budget": over_budget}
+        if requires_high and not updated.get("high_value_ack"):
+            updated["stage"] = "high_value_ack"
+            updates.update({
+                "pending": updated, "confirmed": False, "route": "need_ack",
+                "final_text": (
+                    f"Total Rs {total} is above Rs 2000. "
+                    "Please reply yes again to confirm this high-value order."
+                ),
+            })
+            return updates
+        if over_budget and not updated.get("over_budget_ack"):
+            updated["stage"] = "over_budget_ack"
+            updates.update({
+                "pending": updated, "confirmed": False, "route": "need_ack",
+                "final_text": (
+                    f"This order total Rs {total} exceeds your budget Rs {budget}. "
+                    "Please reply yes to explicitly confirm you want to proceed over budget."
+                ),
+            })
+            return updates
+        updated["stage"] = "confirmed"
+        updates.update({"pending": updated, "confirmed": True, "route": "confirm"})
         return updates
+
+    def _state_resume(self, state: AgentState) -> dict:
+        return {
+            k: state.get(k)
+            for k in (
+                "user_message", "turn", "profile", "base_history", "summary",
+                "cart", "trace", "llm_calls", "affirmative", "needs_clarification", "route",
+            )
+            if k in state
+        }
+
+    async def _confirmation_node(self, state: AgentState) -> dict:
+        pending = state.get("pending")
+        if not pending or not pending.get("confirmation_id"):
+            return {
+                "route": "no_pending",
+                "confirmed": False,
+                "final_text": "There's no preview to confirm yet. Tell me what you'd like to order.",
+            }
+        total = pending.get("total") or 0
+        budget = pending.get("budget")
+
+        # Subsequent explicit ack stages are driven by the router classification
+        # of the next user message (no second interrupt needed).
+        if pending.get("stage") in ("high_value_ack", "over_budget_ack"):
+            outcome, updates = self._resume_outcome(self._state_resume(state), state, pending)
+            if outcome != "affirm":
+                return updates
+            updated = {**pending}
+            if pending["stage"] == "high_value_ack":
+                updated["high_value_ack"] = True
+            else:
+                updated["over_budget_ack"] = True
+            return self._advance_after_ack(updated, updates, total, budget)
+
+        # First preview confirmation: the LangGraph interrupt() gate.
+        resume = interrupt(self._confirmation_payload(pending))
+        outcome, updates = self._resume_outcome(resume, state, pending)
+        if outcome != "affirm":
+            return updates
+        return self._advance_after_ack(pending, updates, total, budget)
 
     def _after_confirmation(self, state: AgentState) -> str:
         route = state.get("route")
@@ -727,7 +807,32 @@ class Agent:
             }
         turn = state.get("turn", 0)
         cid = pending["confirmation_id"]
+        total = pending.get("total") or 0
+        budget = pending.get("budget")
+        requires_high = bool(pending.get("requires_high_value_ack")) or total > 2000
+        over_budget = bool(pending.get("over_budget")) or (
+            budget is not None and total > budget
+        )
+        if requires_high and not pending.get("high_value_ack"):
+            return {
+                "final_text": (
+                    f"Total Rs {total} is above Rs 2000. Please confirm the high-value total explicitly."
+                ),
+                "confirmed": False, "order_result": {}, "pending": pending,
+            }
+        if over_budget and not pending.get("over_budget_ack"):
+            return {
+                "final_text": (
+                    "This order is over your budget. Please explicitly acknowledge the "
+                    "over-budget total before I place it."
+                ),
+                "confirmed": False, "order_result": {}, "pending": pending,
+            }
         args = {"confirmation_id": cid}
+        if requires_high:
+            args["acknowledge_high_value"] = True
+        if over_budget:
+            args["acknowledge_over_budget"] = True
         ok, order, error, trace = await self._call_tool_det(
             "place_order", args, turn, state.get("trace") or [], call_id=f"call_place_{turn}"
         )
@@ -895,7 +1000,7 @@ class Agent:
                 "affirmative": prep.get("affirmative", False),
                 "needs_clarification": prep.get("needs_clarification", False),
             }
-            await self._graph.ainvoke(Command(resume=resume_payload), config)
+            graph_result = await self._graph.ainvoke(Command(resume=resume_payload), config)
         else:
             initial: AgentState = {
                 "user_message": user_message,
@@ -924,13 +1029,27 @@ class Agent:
                 "last_order_id": vals.get("last_order_id"),
                 "last_order_status": vals.get("last_order_status"),
             }
-            await self._graph.ainvoke(initial, config)
+            graph_result = await self._graph.ainvoke(initial, config)
 
         snap2 = await self._graph.aget_state(config)
         vals2 = dict(snap2.values or {})
         final_text = vals2.get("final_text") or "I'm sorry, I didn't get a response. Please try again."
+        interrupt_payload = None
+        if isinstance(graph_result, dict):
+            interrupts = graph_result.get("__interrupt__") or []
+            if interrupts:
+                val = getattr(interrupts[-1], "value", None)
+                if val is None and isinstance(interrupts[-1], dict):
+                    val = interrupts[-1].get("value")
+                if isinstance(val, dict):
+                    interrupt_payload = val
+        if interrupt_payload and interrupt_payload.get("stage") in ("high_value", "over_budget"):
+            final_text = interrupt_payload.get("question") or final_text
         user_msg = {"turn": base_turn, "role": "user", "content": user_message}
         assistant_msg = {"turn": base_turn, "role": "assistant", "content": final_text}
+        trace_out = list(vals2.get("trace") or [])
+        llm_calls_out = vals2.get("llm_calls", 0)
+        cart_out = vals2.get("cart")
         base_hist_final = list(vals2.get("base_history") or kept)
         new_history = base_hist_final + [user_msg, assistant_msg]
         await self._graph.aupdate_state(config, {
@@ -940,13 +1059,13 @@ class Agent:
         })
         return TurnResult(
             final_text=final_text,
-            trace=list(vals2.get("trace") or []),
+            trace=trace_out,
             messages=[user_msg, assistant_msg],
             history=new_history,
             summary=vals2.get("summary") or summary_trimmed,
-            cart=vals2.get("cart"),
+            cart=cart_out,
             error=vals2.get("error"),
-            llm_calls=vals2.get("llm_calls", 0),
+            llm_calls=llm_calls_out,
             pending=vals2.get("pending"),
             events=list(vals2.get("events") or []),
             interrupted=bool(snap2.next),

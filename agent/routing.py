@@ -69,6 +69,8 @@ def classify_regex(text: str, pending: dict | None = None, cart: dict | None = N
     if ORDER_RE.search(t):
         needs = bool(VAGUE_RE.search(t)) and not bool(CONCRETE_RE.search(t))
         return ("order", False, needs)
+    if is_affirmative(t):
+        return ("confirm", True, False)
     return None
 
 
