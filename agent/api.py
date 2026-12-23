@@ -29,7 +29,7 @@ from app.db import SessionLocal  # noqa: E402
 from app.errors import err  # noqa: E402
 from app.services.auth import user_from_token  # noqa: E402
 
-from .checkpoint import make_memory_checkpointer, postgres_checkpointer  # noqa: E402
+from .checkpoint import make_memory_checkpointer, postgres_checkpointer_async  # noqa: E402
 from .config import MCP_URL  # noqa: E402
 from .graph import Agent, PROVIDER_FAILURE_MESSAGE  # noqa: E402
 from .mcp_client import StreamableHTTPMCPClient  # noqa: E402
@@ -70,25 +70,25 @@ def _checkpointer_url() -> str:
     return os.environ.get("AGENT_CHECKPOINTER_URL") or os.environ.get("DATABASE_URL") or ""
 
 
-def _ensure_checkpointer():
+async def _ensure_checkpointer():
     global _checkpointer, _checkpointer_cm
     if _checkpointer is not None:
         return _checkpointer
     url = _checkpointer_url()
     if url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
-        cm = postgres_checkpointer(url)
-        _checkpointer = cm.__enter__()
+        cm = postgres_checkpointer_async(url)
+        _checkpointer = await cm.__aenter__()
         _checkpointer_cm = cm
     else:
         _checkpointer = make_memory_checkpointer()
     return _checkpointer
 
 
-def _close_checkpointer() -> None:
+async def _close_checkpointer() -> None:
     global _checkpointer, _checkpointer_cm
     if _checkpointer_cm is not None:
         try:
-            _checkpointer_cm.__exit__(None, None, None)
+            await _checkpointer_cm.__aexit__(None, None, None)
         except Exception:
             pass
     _checkpointer = None
@@ -97,12 +97,12 @@ def _close_checkpointer() -> None:
 
 @asynccontextmanager
 async def agent_lifespan(app):
-    _ensure_checkpointer()
+    await _ensure_checkpointer()
     try:
         yield
     finally:
         await _shutdown_all_runtimes()
-        _close_checkpointer()
+        await _close_checkpointer()
 
 
 # --- auth / limits ---------------------------------------------------------
@@ -249,7 +249,7 @@ async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
                          profile: dict, message: str) -> None:
     global _active_turns
     try:
-        cp = _ensure_checkpointer()
+        cp = await _ensure_checkpointer()
         agent = make_agent(token, cp, runtime.emit)
         result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
         turn = result.messages[0]["turn"] if result.messages else 0
@@ -385,7 +385,7 @@ async def stream(request: Request, session_id: str = "default", last_event_id: i
     runtime = _runtimes.get(key)
     if runtime is None:
         runtime = _get_runtime(user_id, session_id)
-        cp = _ensure_checkpointer()
+        cp = await _ensure_checkpointer()
         reader = Agent(None, None, checkpointer=cp)
         state = await reader.get_thread_state(runtime.thread_id)
         if state.get("cart"):
@@ -402,7 +402,7 @@ async def stream(request: Request, session_id: str = "default", last_event_id: i
 async def get_session(session_id: str, request: Request):
     token, user_id, profile = _auth(request)
     session_id = _validate_session_id(session_id)
-    cp = _ensure_checkpointer()
+    cp = await _ensure_checkpointer()
     reader = Agent(None, None, checkpointer=cp)
     snap = await reader.get_thread_snapshot(f"{user_id}:{session_id}")
     values = snap["values"]
@@ -428,7 +428,7 @@ async def reset_session(session_id: str, request: Request):
     runtime = _runtimes.pop(thread_id, None)
     if runtime is not None:
         await runtime.cancel_all()
-    cp = _ensure_checkpointer()
+    cp = await _ensure_checkpointer()
     try:
         if hasattr(cp, "adelete_thread"):
             await cp.adelete_thread(thread_id)

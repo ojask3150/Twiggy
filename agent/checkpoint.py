@@ -1,7 +1,7 @@
 """LangGraph checkpointers: in-memory for tests, Neon Postgres for production."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 
 def make_memory_checkpointer():
@@ -24,4 +24,14 @@ def postgres_checkpointer(database_url: str):
     conn_string = normalize_postgres_url(database_url)
     with PostgresSaver.from_conn_string(conn_string) as saver:
         saver.setup()
+        yield saver
+
+
+@asynccontextmanager
+async def postgres_checkpointer_async(database_url: str):
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    conn_string = normalize_postgres_url(database_url)
+    async with AsyncPostgresSaver.from_conn_string(conn_string) as saver:
+        await saver.setup()
         yield saver
