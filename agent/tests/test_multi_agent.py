@@ -79,12 +79,20 @@ def make_mcp_for_order():
         state["previews"] += 1
         return preview_dict(f"cnf_{state['previews']}", state["cart"].get("total", 272))
 
+    def place_handler(args):
+        state["cart"] = {
+            "items": [], "total": 0, "restaurant": None, "violations": [],
+            "empty": True, "over_budget": False, "budget": None,
+            "address": "Bengaluru default address",
+        }
+        return order_dict()
+
     mcp = FakeMCP(handlers={
         "search_restaurants": lambda args: {"restaurants": [{"id": "R025"}], "total": 1},
         "get_menu": lambda args: {"restaurant": {"id": "R025"}, "dishes": [], "count": 0},
         "add_to_cart": add_handler,
         "preview_order": preview_handler,
-        "place_order": lambda args: order_dict(),
+        "place_order": place_handler,
         "track_order": lambda args: track_dict(args.get("order_id", "ord_1")),
     })
     mcp.cart = state["cart"]
@@ -125,7 +133,8 @@ def test_per_node_full_order_resume_and_average_llm_calls():
     r1 = run(agent.run_turn("yes", intent["profile"], thread_id="s1"))
     assert r1.interrupted is False
     assert r1.llm_calls == 0
-    assert [e["tool"] for e in r1.trace] == ["view_cart", "place_order", "track_order"]
+    assert [e["tool"] for e in r1.trace] == ["view_cart", "place_order", "view_cart", "track_order"]
+    assert r1.cart["total"] == 0 and r1.cart["items"] == []
     assert sum(1 for name, _ in mcp.calls if name == "place_order") == 1
     assert r1.pending is None
     assert len(r1.events) == 1 and r1.events[0]["type"] == "order_update"

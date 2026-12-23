@@ -135,6 +135,11 @@ def make_order_mcp(track_status="PREPARING"):
 
     def place_handler(args):
         state["place_calls"].append(dict(args))
+        state["cart"] = {
+            "items": [], "total": 0, "restaurant": None, "violations": [],
+            "empty": True, "over_budget": False, "budget": None,
+            "address": "Bengaluru default address",
+        }
         return order_dict()
 
     mcp = FakeMCP(handlers={
@@ -225,17 +230,28 @@ def test_sse_event_order_for_full_order(client, monkeypatch):
     events2 = parse_sse(r2.text)
     assert events2[0]["seq"] > events[-1]["seq"]
     assert [e["tool"] for e in events2 if e["type"] == "tool_call"] == [
-        "view_cart", "place_order", "track_order"
+        "view_cart", "place_order", "view_cart", "track_order"
     ]
     assert [e["tool"] for e in events2 if e["type"] == "tool_result"] == [
-        "view_cart", "place_order", "track_order"
+        "view_cart", "place_order", "view_cart", "track_order"
     ]
+    # cart_update total 0 after place_order
+    place_result_idx = next(i for i, e in enumerate(events2)
+                            if e["type"] == "tool_result" and e["tool"] == "place_order")
+    cart_after = [e for e in events2[place_result_idx:] if e["type"] == "cart_update"]
+    assert cart_after and cart_after[-1]["cart"]["total"] == 0
+    assert cart_after[-1]["cart"]["items"] == []
     order_updates = [e for e in events2 if e["type"] == "order_update"]
     assert len(order_updates) >= 1
     assert order_updates[0]["order_id"] == "ord_1" and order_updates[0]["status"] == "PREPARING"
     assert events2[-1]["type"] == "token" and events2[-1].get("done") is True
     assert "ord_1" in "".join(e.get("delta", "") for e in events2 if e["type"] == "token")
     assert len(state["place_calls"]) == 1
+    state_after = client.get("/api/agent/sessions/sse-order", headers=h).json()
+    assert state_after["cart"].get("total", 0) == 0
+    assert state_after["cart"].get("items") == []
+    assert state_after["pending_preview"] is None
+    assert state_after["last_order_id"] == "ord_1"
 
 
 def test_N28_refresh_restores_cart_and_pending_preview_and_reset(client, monkeypatch):

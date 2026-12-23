@@ -960,6 +960,16 @@ class Agent:
                 "order_result": {}, "trace": trace, "error": code,
             }
         order_id = order.get("order_id")
+        ok_cart, cart_after, _, trace = await self._call_tool_det(
+            "view_cart", {}, turn, trace, call_id=f"call_cart_after_order_{turn}"
+        )
+        if not (ok_cart and isinstance(cart_after, dict)):
+            cart_after = {
+                "items": [], "total": 0, "restaurant": None, "violations": [],
+                "empty": True, "over_budget": False, "budget": None,
+                "address": order.get("delivery_address") or pending.get("delivery_address"),
+            }
+            self._emit_event("cart_update", {"cart": cart_after})
         return {
             "final_text": (
                 f"Order placed! Order id {order_id} from {order.get('restaurant_id')}, "
@@ -969,6 +979,7 @@ class Agent:
             "last_order_id": order_id,
             "pending": None,
             "confirmed": False,
+            "cart": cart_after,
             "trace": trace,
             "error": None,
         }

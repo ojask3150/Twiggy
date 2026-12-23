@@ -10,3 +10,5 @@ test:
 	cd backend && python -m pytest tests -q
 dev:
 	cd backend && python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+eval:
+	python -m evals.run $(ARGS)

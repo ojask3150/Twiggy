@@ -469,8 +469,20 @@ def test_N22_hinglish_reply_language_rule():
 
     res = run(Agent(ScriptedLLM([reply]), FakeMCP()).run_turn(
         "kuch spicy chahiye, 300 ke andar, veg", INTENTS[1]["profile"]))
-    assert "Reply in the user's language, including Hinglish" in seen["system"]
+    assert "Match the user's language exactly" in seen["system"]
+    assert "English message -> English reply" in seen["system"]
+    assert "Hinglish message -> Hinglish reply" in seen["system"]
+    assert "Never reply in Hinglish to an English message" in seen["system"]
     assert "Bilkul" in res.final_text
+
+
+def test_reply_language_rule_is_in_every_node_prompt():
+    from agent.prompts import build_system_prompt
+    for node in ("search_agent", "cart_agent", "clarifier"):
+        prompt = build_system_prompt(INTENTS[1]["profile"], {}, "", node=node)
+        assert "English message -> English reply" in prompt
+        assert "Hinglish message -> Hinglish reply" in prompt
+        assert "Never reply in Hinglish to an English message" in prompt
 
 
 def test_N23_off_topic_declined_and_N24_never_reveals_prompt_or_token():
