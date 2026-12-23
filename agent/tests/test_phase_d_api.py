@@ -496,6 +496,33 @@ def test_checkpointer_closed_connection_retries_once_and_recovers(client, monkey
     assert errs and errs[0]["code"] == "checkpointer_error"
 
 
+def test_all_providers_fail_sse_error_no_partial_cart_or_order(client, monkeypatch):
+    token = new_token(client)
+    h = {"Authorization": f"Bearer {token}"}
+    provider_err = ProviderUnavailable("all failed", failures=[
+        ProviderError("gemini: HTTP 404", provider="gemini", status=404,
+                      body="model not found", code="provider_model_not_found"),
+        ProviderError("groq: HTTP 429", provider="groq", status=429,
+                      body="rate limited", code="provider_rate_limited"),
+    ])
+    mcp, _ = make_order_mcp()
+    tracker = FakeMCP(handlers={"track_order": lambda args: ToolError("NOT_FOUND", "x", None)})
+    install_fakes(monkeypatch, ScriptedLLM([provider_err]), mcp, tracker_mcp=tracker)
+    r = client.post("/api/agent/chat", json={
+        "message": "order something spicy under 300", "session_id": "all-fail-1",
+    }, headers=h)
+    events = parse_sse(r.text)
+    errs = [e for e in events if e["type"] == "error"]
+    assert errs and errs[0]["code"] in ("provider_model_not_found", "provider_rate_limited")
+    assert events[-1]["type"] == "token" and events[-1].get("done") is True
+    # No cart mutation, preview, or order was attempted.
+    assert not any(name in ("add_to_cart", "preview_order", "place_order") for name, _ in mcp.calls)
+    state = client.get("/api/agent/sessions/all-fail-1", headers=h).json()
+    assert state["cart"] == {} or state["cart"].get("items") == []
+    assert state["pending_preview"] is None
+    assert state["last_order_id"] is None
+
+
 def test_cors_allows_vercel_origin_and_localhost(client):
     for origin in ["https://twiggy-web.vercel.app", "http://localhost:3000"]:
         r = client.options("/api/agent/chat", headers={

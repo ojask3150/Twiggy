@@ -11,8 +11,10 @@ Nodes:
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -22,12 +24,20 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from .checkpoint import make_memory_checkpointer
-from .config import MAX_AGENT_STEPS, MAX_HISTORY_TURNS
+from .config import LLM_HISTORY_MESSAGES, MAX_AGENT_STEPS, MAX_HISTORY_TURNS
 from .mcp_client import ToolError
-from .prompts import build_system_prompt, to_llm_messages, trim_history
+from .prompts import (
+    build_system_prompt,
+    compact_tool_result,
+    estimate_prompt_tokens,
+    to_llm_messages,
+    trim_history,
+)
 from .providers import MalformedToolCall, ProviderError, validate_message
 from .routing import classify_regex, is_affirmative, other_reply
 from .trace import TraceRecorder
+
+logger = logging.getLogger("twiggy.agent.graph")
 
 PROVIDER_FAILURE_MESSAGE = (
     "Sorry, I'm having trouble reaching the assistant service right now. "
@@ -82,6 +92,7 @@ class AgentState(TypedDict, total=False):
     order_result: dict
     last_order_id: str | None
     last_order_status: str | None
+    last_tool_calls: list[dict]
     events: list[dict]
 
 
@@ -101,6 +112,28 @@ class TurnResult:
     interrupted: bool = False
     route: str | None = None
     last_order_id: str | None = None
+
+
+def _assistant_tool_calls(parsed: list[dict]) -> list[dict]:
+    """Preserve raw tool_call objects (incl. Gemini extra_content/thought_signature)."""
+    out = []
+    for p in parsed:
+        raw = p.get("raw")
+        tc = copy.deepcopy(raw) if isinstance(raw, dict) else {}
+        if not tc.get("id"):
+            tc["id"] = p["id"]
+        if not tc.get("type"):
+            tc["type"] = "function"
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+        if not fn.get("name"):
+            fn["name"] = p["name"]
+        if "arguments" not in fn:
+            fn["arguments"] = json.dumps(p["arguments"])
+        elif not isinstance(fn["arguments"], str):
+            fn["arguments"] = json.dumps(fn["arguments"])
+        tc["function"] = fn
+        out.append(tc)
+    return out
 
 
 def _error_code(exc: Exception) -> str:
@@ -282,7 +315,6 @@ class Agent:
         *,
         node_name: str,
         allowed_tools: set[str] | frozenset[str],
-        instruction: str,
         extra_context: str = "",
     ) -> dict:
         turn = state.get("turn", 0)
@@ -294,12 +326,11 @@ class Agent:
         summary = state.get("summary") or ""
         history = state.get("base_history") if "base_history" in state else (state.get("history") or [])
 
-        system = build_system_prompt(profile, cart, summary)
-        system += f"\n\nNODE: {node_name}\n{instruction.strip()}"
+        system = build_system_prompt(profile, cart, summary, node=node_name)
         if extra_context:
-            system += "\n\n" + extra_context
+            system += "\n\n" + extra_context[:700]
         messages = [{"role": "system", "content": system}]
-        messages.extend(to_llm_messages(history))
+        messages.extend(to_llm_messages(history, max_messages=LLM_HISTORY_MESSAGES))
         messages.append({"role": "user", "content": state.get("user_message") or ""})
 
         try:
@@ -307,16 +338,28 @@ class Agent:
         except Exception:
             all_tools = []
         allowed = set(allowed_tools)
-        tools = [
-            t for t in all_tools
-            if isinstance(t, dict) and (t.get("function") or {}).get("name") in allowed
-        ]
+        tools = []
+        for t in all_tools:
+            if not isinstance(t, dict) or (t.get("function") or {}).get("name") not in allowed:
+                continue
+            tool = copy.deepcopy(t)
+            fn = tool.get("function") or {}
+            desc = fn.get("description")
+            if isinstance(desc, str) and len(desc) > 160:
+                fn["description"] = desc[:157] + "..."
+            tools.append(tool)
 
         mutations: list[str] = []
         executed: list[str] = []
+        last_tool_calls: list[dict] = list(state.get("last_tool_calls") or [])
         retries = 0
         for _ in range(self.max_agent_steps):
             llm_calls += 1
+            est = estimate_prompt_tokens(messages, tools)
+            logger.info(
+                "llm_call node=%s prompt_tokens_est=%d messages=%d tools=%d",
+                node_name, est, len(messages), len(tools),
+            )
             try:
                 message = await self.llm.chat(messages, tools)
             except Exception as exc:
@@ -325,12 +368,14 @@ class Agent:
                     "error_code": _error_code(exc),
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
+                    "last_tool_calls": last_tool_calls,
                 }
             if not isinstance(message, dict):
                 return {
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
+                    "last_tool_calls": last_tool_calls,
                 }
             try:
                 parsed = validate_message(message)
@@ -350,6 +395,7 @@ class Agent:
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
+                    "last_tool_calls": last_tool_calls,
                 }
             if not parsed:
                 final_text = (message.get("content") or "").strip()
@@ -359,14 +405,13 @@ class Agent:
                     "final_text": final_text, "error": None,
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
+                    "last_tool_calls": last_tool_calls,
                 }
+            last_tool_calls = _assistant_tool_calls(parsed)
             messages.append({
                 "role": "assistant",
                 "content": message.get("content"),
-                "tool_calls": [{
-                    "id": p["id"], "type": "function",
-                    "function": {"name": p["name"], "arguments": json.dumps(p["arguments"])},
-                } for p in parsed],
+                "tool_calls": last_tool_calls,
             })
             for p in parsed:
                 name, args = p["name"], p["arguments"]
@@ -419,14 +464,16 @@ class Agent:
                 if ok and name in ("view_cart", "add_to_cart") and isinstance(result, dict) and "items" in result:
                     cart = result
                     self._emit_event("cart_update", {"cart": result})
+                compact = compact_tool_result(name, result if ok else {"error": error})
                 messages.append({
                     "role": "tool", "tool_call_id": p["id"], "name": name,
-                    "content": json.dumps(result if ok else {"error": error}, ensure_ascii=False),
+                    "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
                 })
         return {
             "final_text": "I couldn't finish that request. Please try again.",
             "error": "max_steps", "trace": rec.entries, "llm_calls": llm_calls,
             "cart": cart, "mutations": mutations, "executed": executed,
+            "last_tool_calls": last_tool_calls,
         }
 
     # --- router -----------------------------------------------------------
@@ -526,10 +573,6 @@ class Agent:
             state,
             node_name="clarifier",
             allowed_tools=NODE_TOOLS["clarifier"],
-            instruction=(
-                "Ask exactly ONE short clarifying question because a required slot is missing. "
-                "Do not call tools. Do not add to cart or order."
-            ),
         )
         return {
             "final_text": res["final_text"],
@@ -538,6 +581,7 @@ class Agent:
             "trace": res["trace"],
             "llm_calls": res["llm_calls"],
             "cart": res["cart"],
+            "last_tool_calls": res.get("last_tool_calls") or [],
         }
 
     # --- search agent -----------------------------------------------------
@@ -547,11 +591,6 @@ class Agent:
             state,
             node_name="search_agent",
             allowed_tools=NODE_TOOLS["search_agent"],
-            instruction=(
-                "You are the search agent. Use only read-only tools search_restaurants and get_menu. "
-                "Never add to cart or place orders. Respect profile diet/allergens/city. "
-                "When you have a concrete dish to order, include its dish_id (D####) in your reply."
-            ),
         )
         texts = list(state.get("agent_texts") or [])
         if res["final_text"]:
@@ -565,6 +604,7 @@ class Agent:
             "cart": res["cart"],
             "search_summary": res["final_text"],
             "agent_texts": texts,
+            "last_tool_calls": res.get("last_tool_calls") or [],
         }
 
     def _after_search(self, state: AgentState) -> str:
@@ -584,11 +624,6 @@ class Agent:
             state,
             node_name="cart_agent",
             allowed_tools=NODE_TOOLS["cart_agent"],
-            instruction=(
-                "You are the cart agent. Use only add_to_cart, view_cart and get_menu. "
-                "Never place orders. Use dish_id (not name) for every change. "
-                "For 'make it two' update the quantity to 2; for swaps find a safe sibling via get_menu."
-            ),
             extra_context=extra,
         )
         mutated = "add_to_cart" in res["mutations"]
@@ -604,6 +639,7 @@ class Agent:
             "cart": res["cart"],
             "cart_mutated": mutated,
             "agent_texts": texts,
+            "last_tool_calls": res.get("last_tool_calls") or [],
         }
         if mutated:
             updates["pending"] = None
@@ -1107,6 +1143,7 @@ class Agent:
                 "events": [],
                 "last_order_id": vals.get("last_order_id"),
                 "last_order_status": vals.get("last_order_status"),
+                "last_tool_calls": [],
             }
             graph_result = await self._graph.ainvoke(initial, config)
 

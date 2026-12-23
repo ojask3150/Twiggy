@@ -1,13 +1,16 @@
 """OpenAI-compatible LLM providers with fallback and malformed-JSON retry."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 import httpx
 
 from . import config
+from .prompts import estimate_prompt_tokens
 
 logger = logging.getLogger("twiggy.agent.providers")
 
@@ -30,12 +33,14 @@ def safe_error_code(status: int | None) -> str:
 
 class ProviderError(Exception):
     def __init__(self, message: str, *, provider: str | None = None,
-                 status: int | None = None, body: str = "", code: str = "provider_error"):
+                 status: int | None = None, body: str = "", code: str = "provider_error",
+                 retry_after: float | None = None):
         super().__init__(message)
         self.provider = provider
         self.status = status
         self.body = body
         self.code = code
+        self.retry_after = retry_after
 
     @property
     def safe_code(self) -> str:
@@ -111,6 +116,7 @@ class OpenAICompatibleProvider:
         model: str,
         timeout: float = config.LLM_TIMEOUT_SECONDS,
         extra_headers: dict | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.name = name
         self.base_url = base_url.rstrip("/")
@@ -118,12 +124,30 @@ class OpenAICompatibleProvider:
         self.model = model
         self.timeout = timeout
         self.extra_headers = extra_headers or {}
+        self.transport = transport
 
     def _redact(self, text: str) -> str:
         text = text or ""
         if self.api_key:
             text = text.replace(self.api_key, "***")
         return " ".join(text.split())[:300]
+
+    @staticmethod
+    def _retry_after(resp: httpx.Response, body: str) -> float | None:
+        header = resp.headers.get("retry-after")
+        if header:
+            try:
+                return max(0.0, float(header))
+            except Exception:
+                pass
+        m = re.search(r"try again in\s+([\d.]+)\s*(ms|s)", body or "", re.I)
+        if m:
+            value = float(m.group(1))
+            return value / 1000.0 if m.group(2).lower() == "ms" else value
+        m = re.search(r"retry[- ]after[^\d]*([\d.]+)", body or "", re.I)
+        if m:
+            return max(0.0, float(m.group(1)))
+        return None
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         if not self.api_key:
@@ -141,18 +165,34 @@ class OpenAICompatibleProvider:
         if tools:
             payload["tools"] = tools
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
+            client_kwargs: dict[str, Any] = {"timeout": self.timeout}
+            if self.transport is not None:
+                client_kwargs["transport"] = self.transport
+            async with httpx.AsyncClient(**client_kwargs) as client:
                 resp = await client.post(
                     f"{self.base_url}/chat/completions", headers=headers, json=payload
                 )
             if resp.status_code >= 400:
                 body = self._redact(resp.text or "")
+                retry_after = self._retry_after(resp, body) if resp.status_code == 429 else None
                 raise ProviderError(
                     f"{self.name}: HTTP {resp.status_code}", provider=self.name,
                     status=resp.status_code, body=body,
                     code=safe_error_code(resp.status_code),
+                    retry_after=retry_after,
                 )
             data = resp.json()
+            usage = data.get("usage") if isinstance(data, dict) else None
+            if isinstance(usage, dict) and usage.get("prompt_tokens") is not None:
+                logger.info(
+                    "llm_usage provider=%s model=%s prompt_tokens=%s completion_tokens=%s",
+                    self.name, self.model, usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                )
+            else:
+                logger.info(
+                    "llm_usage provider=%s model=%s prompt_tokens_est=%d",
+                    self.name, self.model, estimate_prompt_tokens(messages, tools),
+                )
             message = data["choices"][0]["message"]
             if not isinstance(message, dict):
                 raise ProviderError(
@@ -176,6 +216,26 @@ class ProviderChain:
     def __init__(self, providers: list[Any]):
         self.providers = list(providers)
 
+    async def _attempt(self, provider, messages: list[dict], tools: list[dict] | None) -> dict:
+        msg = await provider.chat(messages, tools)
+        try:
+            validate_message(msg)
+            return msg
+        except MalformedToolCall as exc:
+            corrective = list(messages) + [
+                {"role": "assistant", "content": str(msg.get("content") or "")},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous tool call had invalid JSON arguments: "
+                        f"{exc}. Retry once with valid JSON object arguments."
+                    ),
+                },
+            ]
+            msg2 = await provider.chat(corrective, tools)
+            validate_message(msg2)
+            return msg2
+
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
         if not self.providers:
             raise ProviderUnavailable("no LLM provider configured")
@@ -184,25 +244,20 @@ class ProviderChain:
         for provider in self.providers:
             pname = getattr(provider, "name", type(provider).__name__)
             try:
-                msg = await provider.chat(messages, tools)
                 try:
-                    validate_message(msg)
-                    return msg
-                except MalformedToolCall as exc:
-                    corrective = list(messages) + [
-                        {"role": "assistant", "content": str(msg.get("content") or "")},
-                        {
-                            "role": "user",
-                            "content": (
-                                "Your previous tool call had invalid JSON arguments: "
-                                f"{exc}. Retry once with valid JSON object arguments."
-                            ),
-                        },
-                    ]
-                    msg2 = await provider.chat(corrective, tools)
-                    validate_message(msg2)
-                    return msg2
-            except Exception as exc:  # provider down, rate-limited, malformed twice
+                    return await self._attempt(provider, messages, tools)
+                except ProviderError as exc:
+                    if exc.safe_code == "provider_rate_limited":
+                        hint = exc.retry_after if exc.retry_after is not None else 1.0
+                        wait = max(0.0, min(float(hint), config.LLM_RATE_LIMIT_MAX_WAIT))
+                        logger.info(
+                            "provider rate limited provider=%s status=%s retry_after=%s wait=%.2fs",
+                            pname, exc.status, exc.retry_after, wait,
+                        )
+                        await asyncio.sleep(wait)
+                        return await self._attempt(provider, messages, tools)
+                    raise
+            except Exception as exc:  # provider down, rate-limited again, malformed twice
                 if isinstance(exc, ProviderError):
                     err = exc
                     if not err.provider:
@@ -223,21 +278,25 @@ class ProviderChain:
 
 
 def build_default_llm() -> ProviderChain:
-    providers: list[OpenAICompatibleProvider] = []
+    factories: dict[str, Any] = {}
     if config.GEMINI_API_KEY:
-        providers.append(OpenAICompatibleProvider(
+        factories["gemini"] = lambda: OpenAICompatibleProvider(
             name="gemini", base_url=config.GEMINI_BASE_URL,
             api_key=config.GEMINI_API_KEY, model=config.GEMINI_MODEL,
-        ))
+        )
     if config.GROQ_API_KEY:
-        providers.append(OpenAICompatibleProvider(
+        factories["groq"] = lambda: OpenAICompatibleProvider(
             name="groq", base_url=config.GROQ_BASE_URL,
             api_key=config.GROQ_API_KEY, model=config.GROQ_MODEL,
-        ))
+        )
     if config.OPENROUTER_API_KEY:
-        providers.append(OpenAICompatibleProvider(
+        factories["openrouter"] = lambda: OpenAICompatibleProvider(
             name="openrouter", base_url=config.OPENROUTER_BASE_URL,
             api_key=config.OPENROUTER_API_KEY, model=config.OPENROUTER_MODEL,
             extra_headers={"HTTP-Referer": "https://twiggy-genie.local", "X-Title": "Twiggy Genie"},
-        ))
+        )
+    order = config.LLM_PROVIDER_ORDER or ["gemini", "groq", "openrouter"]
+    providers = [factories[name]() for name in order if name in factories]
+    if not providers:
+        providers = [factories[name]() for name in ("gemini", "groq", "openrouter") if name in factories]
     return ProviderChain(providers)

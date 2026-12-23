@@ -25,6 +25,10 @@ services:
         value: gemini-3.5-flash-lite
       - key: GROQ_MODEL
         value: openai/gpt-oss-120b
+      - key: OPENROUTER_MODEL
+        value: z-ai/glm-5.3:free
+      - key: LLM_PROVIDER_ORDER
+        value: gemini,groq,openrouter
       - key: CORS_ORIGINS
         sync: false
       - key: TWIGGY_DATA_DIR
