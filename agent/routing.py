@@ -3,7 +3,43 @@ from __future__ import annotations
 
 import re
 
-from evals.checker import is_affirmative
+_NEG_OR_EDIT = re.compile(
+    r"\b(no|not|don'?t|do not|wait|cancel|stop|hold|actually|but|add|change|remove|"
+    r"swap|replace|instead|edit|modify|clear|empty)\b",
+    re.I,
+)
+
+_AFFIRM_FULL = [
+    r"yes", r"yep", r"yeah", r"yup", r"ya", r"sure", r"ok(?:ay)?", r"confirm(?:ed)?",
+    r"place (?:it|the order|my order)", r"order it", r"go ahead", r"do it", r"proceed",
+    r"haan", r"han", r"ha", r"kar do", r"haan kar do", r"please do", r"sounds good",
+    r"looks good", r"yes please", r"ok go ahead", r"yes go ahead", r"yes confirm",
+    r"confirm order", r"place order", r"right", r"correct", r"fine",
+]
+
+_AFFIRM_TOKENS = {
+    "yes", "yep", "yeah", "yup", "ok", "okay", "sure", "haan", "han", "ha",
+    "go", "ahead", "place", "it", "order", "confirm", "do", "kar", "proceed",
+    "good", "sounds", "looks", "right", "correct", "fine",
+}
+
+
+def is_affirmative(text: str | None) -> bool:
+    """Clean yes only. 'yes but add a drink', 'no', 'wait', 'cancel' are not yes."""
+    if not isinstance(text, str):
+        return False
+    t = text.strip().lower()
+    t = re.sub(r"[!.,;:₹]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t or _NEG_OR_EDIT.search(t):
+        return False
+    core = re.sub(r"\b(?:please|thanks|thank you|ji|bhai)\b", " ", t)
+    core = re.sub(r"\s+", " ", core).strip()
+    if any(re.fullmatch(p, core) for p in _AFFIRM_FULL):
+        return True
+    tokens = core.split()
+    return bool(tokens) and len(tokens) <= 4 and all(tok in _AFFIRM_TOKENS for tok in tokens)
+
 
 EDIT_RE = re.compile(
     r"\b(add|remove|delete|swap|replace|change|update|make it two|make it 2|make two|"
