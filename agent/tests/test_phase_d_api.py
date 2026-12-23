@@ -26,6 +26,7 @@ from app.main import app  # noqa: E402
 import agent.api as agent_api  # noqa: E402
 from agent.graph import Agent  # noqa: E402
 from agent.mcp_client import ToolError  # noqa: E402
+from agent.providers import ProviderError, ProviderUnavailable  # noqa: E402
 from agent.tests.fakes import EMPTY_CART, FakeMCP, NodeScriptedLLM, ScriptedLLM, final, tool_call  # noqa: E402
 from agent.tests.test_multi_agent import INTENTS, order_scripts  # noqa: E402
 
@@ -418,6 +419,38 @@ def test_live_tracking_pushes_order_update_as_track_advances(client, monkeypatch
     assert updates[-1]["cancellable"] is False
     seqs = [e["seq"] for e in events]
     assert seqs == sorted(seqs) and len(seqs) == len(set(seqs))
+
+
+def test_sse_error_event_provider_and_checkpointer_failures(client, monkeypatch):
+    token = new_token(client)
+    h = {"Authorization": f"Bearer {token}"}
+
+    provider_err = ProviderUnavailable("all failed", failures=[
+        ProviderError("gemini: HTTP 404", provider="gemini", status=404,
+                      body="model not found", code="provider_model_not_found"),
+    ])
+    tracker = FakeMCP(handlers={"track_order": lambda args: ToolError("NOT_FOUND", "x", None)})
+    install_fakes(monkeypatch, ScriptedLLM([provider_err]), FakeMCP(), tracker_mcp=tracker)
+    r = client.post("/api/agent/chat", json={"message": "order dosa", "session_id": "err-provider"}, headers=h)
+    events = parse_sse(r.text)
+    err_events = [e for e in events if e["type"] == "error"]
+    assert len(err_events) == 1
+    assert err_events[0]["code"] == "provider_model_not_found"
+    assert "message" in err_events[0] and "hint" in err_events[0]
+    assert events[-1]["type"] == "token" and events[-1].get("done") is True
+    assert "trouble" in "".join(e.get("delta", "") for e in events if e["type"] == "token").lower()
+
+    class BrokenAgent:
+        async def run_turn(self, *args, **kwargs):
+            raise RuntimeError("checkpoint database unavailable")
+
+    monkeypatch.setattr(agent_api, "make_agent", lambda token, cp, event_sink=None: BrokenAgent())
+    r2 = client.post("/api/agent/chat", json={"message": "hello", "session_id": "err-checkpoint"}, headers=h)
+    events2 = parse_sse(r2.text)
+    err2 = [e for e in events2 if e["type"] == "error"]
+    assert err2 and err2[0]["code"] == "checkpointer_error"
+    assert "Traceback" not in r2.text
+    assert events2[-1]["type"] == "token" and events2[-1].get("done") is True
 
 
 def test_cors_allows_vercel_origin_and_localhost(client):

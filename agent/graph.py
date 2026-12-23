@@ -25,7 +25,7 @@ from .checkpoint import make_memory_checkpointer
 from .config import MAX_AGENT_STEPS, MAX_HISTORY_TURNS
 from .mcp_client import ToolError
 from .prompts import build_system_prompt, to_llm_messages, trim_history
-from .providers import MalformedToolCall, validate_message
+from .providers import MalformedToolCall, ProviderError, validate_message
 from .routing import classify_regex, is_affirmative, other_reply
 from .trace import TraceRecorder
 
@@ -68,6 +68,7 @@ class AgentState(TypedDict, total=False):
     trace: list[dict]
     llm_calls: int
     error: str | None
+    error_code: str | None
     final_text: str
     route: str | None
     affirmative: bool
@@ -93,12 +94,19 @@ class TurnResult:
     summary: str = ""
     cart: dict | None = None
     error: str | None = None
+    error_code: str | None = None
     llm_calls: int = 0
     pending: dict | None = None
     events: list[dict] = field(default_factory=list)
     interrupted: bool = False
     route: str | None = None
     last_order_id: str | None = None
+
+
+def _error_code(exc: Exception) -> str:
+    if isinstance(exc, ProviderError):
+        return getattr(exc, "safe_code", None) or "provider_error"
+    return "provider_error"
 
 
 def _cart_hash(cart: dict | None) -> str:
@@ -311,9 +319,10 @@ class Agent:
             llm_calls += 1
             try:
                 message = await self.llm.chat(messages, tools)
-            except Exception:
+            except Exception as exc:
                 return {
                     "final_text": PROVIDER_FAILURE_MESSAGE, "error": "provider_unavailable",
+                    "error_code": _error_code(exc),
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
                 }
@@ -422,8 +431,8 @@ class Agent:
 
     # --- router -----------------------------------------------------------
 
-    async def _classify_with_llm(self, state: AgentState) -> tuple[str, bool, int, str | None, str]:
-        """Return (route, affirmative, llm_calls, error, final_text)."""
+    async def _classify_with_llm(self, state: AgentState) -> tuple[str, bool, int, str | None, str, str | None]:
+        """Return (route, affirmative, llm_calls, error, final_text, error_code)."""
         payload = {
             "profile": state.get("profile") or {},
             "cart": state.get("cart") or {},
@@ -443,14 +452,14 @@ class Agent:
         ]
         try:
             msg = await self.llm.chat(messages, [])
-        except Exception:
-            return ("other", False, 1, "provider_unavailable", PROVIDER_FAILURE_MESSAGE)
+        except Exception as exc:
+            return ("other", False, 1, "provider_unavailable", PROVIDER_FAILURE_MESSAGE, _error_code(exc))
         content = (msg.get("content") or "").strip().lower()
         route = content.split()[0].strip(".,!:;") if content.split() else "other"
         if route not in {"order", "edit", "confirm", "track", "other"}:
             route = "other"
         affirmative = route == "confirm" and is_affirmative(state.get("user_message") or "")
-        return (route, affirmative, 1, None, "")
+        return (route, affirmative, 1, None, "", None)
 
     async def _router_step(self, state: AgentState) -> dict:
         turn = state.get("turn", 0)
@@ -465,9 +474,10 @@ class Agent:
         pending = state.get("pending")
         classified = classify_regex(text, pending=pending, cart=cart)
         err = None
+        error_code = None
         final_text = ""
         if classified is None:
-            route, affirmative, extra_calls, err, final_text = await self._classify_with_llm(
+            route, affirmative, extra_calls, err, final_text, error_code = await self._classify_with_llm(
                 {**state, "cart": cart}
             )
             llm_calls += extra_calls
@@ -484,6 +494,7 @@ class Agent:
             "trace": rec.entries,
             "llm_calls": llm_calls,
             "error": err,
+            "error_code": error_code,
             "final_text": final_text,
         }
 
@@ -523,6 +534,7 @@ class Agent:
         return {
             "final_text": res["final_text"],
             "error": res["error"],
+            "error_code": res.get("error_code"),
             "trace": res["trace"],
             "llm_calls": res["llm_calls"],
             "cart": res["cart"],
@@ -547,6 +559,7 @@ class Agent:
         return {
             "final_text": res["final_text"],
             "error": res["error"],
+            "error_code": res.get("error_code"),
             "trace": res["trace"],
             "llm_calls": res["llm_calls"],
             "cart": res["cart"],
@@ -585,6 +598,7 @@ class Agent:
         updates = {
             "final_text": res["final_text"],
             "error": res["error"],
+            "error_code": res.get("error_code"),
             "trace": res["trace"],
             "llm_calls": res["llm_calls"],
             "cart": res["cart"],
@@ -1047,6 +1061,7 @@ class Agent:
                     final_text=final_text, trace=prep.get("trace") or [],
                     messages=[user_msg, assistant_msg], history=new_history,
                     summary=summary_trimmed, cart=prep.get("cart"), error="provider_unavailable",
+                    error_code=prep.get("error_code"),
                     llm_calls=prep.get("llm_calls", 0), pending=base_pending,
                     interrupted=True, route=prep.get("route"),
                 )
@@ -1077,6 +1092,7 @@ class Agent:
                 "trace": [],
                 "llm_calls": 0,
                 "error": None,
+                "error_code": None,
                 "final_text": "",
                 "route": None,
                 "affirmative": False,
@@ -1128,6 +1144,7 @@ class Agent:
             summary=vals2.get("summary") or summary_trimmed,
             cart=cart_out,
             error=vals2.get("error"),
+            error_code=vals2.get("error_code"),
             llm_calls=llm_calls_out,
             pending=vals2.get("pending"),
             events=list(vals2.get("events") or []),

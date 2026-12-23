@@ -1,7 +1,10 @@
 """LangGraph checkpointers: in-memory for tests, Neon Postgres for production."""
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager, contextmanager
+
+logger = logging.getLogger("twiggy.agent.checkpoint")
 
 
 def make_memory_checkpointer():
@@ -34,4 +37,5 @@ async def postgres_checkpointer_async(database_url: str):
     conn_string = normalize_postgres_url(database_url)
     async with AsyncPostgresSaver.from_conn_string(conn_string) as saver:
         await saver.setup()
+        logger.info("postgres checkpointer setup complete")
         yield saver

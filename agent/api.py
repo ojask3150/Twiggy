@@ -79,8 +79,10 @@ async def _ensure_checkpointer():
         cm = postgres_checkpointer_async(url)
         _checkpointer = await cm.__aenter__()
         _checkpointer_cm = cm
+        logger.info("agent checkpointer initialized backend=postgres")
     else:
         _checkpointer = make_memory_checkpointer()
+        logger.info("agent checkpointer initialized backend=memory")
     return _checkpointer
 
 
@@ -245,13 +247,53 @@ def make_agent(token: str, checkpointer, event_sink=None):
 
 # --- turn execution and live tracking --------------------------------------
 
+def _is_checkpointer_error(exc: Exception) -> bool:
+    text = f"{type(exc).__module__}.{type(exc).__name__} {exc}".lower()
+    return any(k in text for k in ("checkpoint", "postgres", "psycopg", "neon", "database", "connection pool"))
+
+
 async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
                          profile: dict, message: str) -> None:
     global _active_turns
     try:
-        cp = await _ensure_checkpointer()
-        agent = make_agent(token, cp, runtime.emit)
-        result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+        try:
+            cp = await _ensure_checkpointer()
+        except Exception:
+            logger.exception("checkpointer init failed session=%s user=%s", runtime.session_id, user_id)
+            runtime.emit({
+                "type": "error", "code": "checkpointer_error",
+                "message": "Session storage is temporarily unavailable.",
+                "hint": "Try again shortly",
+            })
+            runtime.emit({"type": "token", "message_id": "msg_error", "delta": PROVIDER_FAILURE_MESSAGE})
+            runtime.emit({"type": "token", "message_id": "msg_error", "delta": "", "done": True})
+            return
+        try:
+            agent = make_agent(token, cp, runtime.emit)
+            result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+        except Exception as exc:
+            code = "checkpointer_error" if _is_checkpointer_error(exc) else "agent_error"
+            logger.exception("agent turn failed session=%s user=%s code=%s", runtime.session_id, user_id, code)
+            runtime.emit({
+                "type": "error", "code": code,
+                "message": "Sorry, I couldn't complete that request.",
+                "hint": "Try again shortly",
+            })
+            runtime.emit({"type": "token", "message_id": "msg_error", "delta": PROVIDER_FAILURE_MESSAGE})
+            runtime.emit({"type": "token", "message_id": "msg_error", "delta": "", "done": True})
+            return
+
+        if result.error or result.error_code:
+            code = result.error_code or result.error or "agent_error"
+            logger.warning(
+                "agent turn error session=%s user=%s code=%s error=%s",
+                runtime.session_id, user_id, code, result.error,
+            )
+            runtime.emit({
+                "type": "error", "code": code,
+                "message": "Sorry, I'm having trouble reaching the assistant service right now.",
+                "hint": "Please try again in a moment.",
+            })
         turn = result.messages[0]["turn"] if result.messages else 0
         message_id = f"msg_{turn}"
         if result.final_text:
@@ -270,6 +312,10 @@ async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
         raise
     except Exception:
         logger.exception("agent turn failed session=%s user=%s", runtime.session_id, user_id)
+        runtime.emit({
+            "type": "error", "code": "agent_error",
+            "message": "Sorry, I couldn't complete that request.", "hint": "Try again shortly",
+        })
         runtime.emit({"type": "token", "message_id": "msg_error", "delta": PROVIDER_FAILURE_MESSAGE})
         runtime.emit({"type": "token", "message_id": "msg_error", "delta": "", "done": True})
     finally:
