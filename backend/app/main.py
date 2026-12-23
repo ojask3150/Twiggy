@@ -1,5 +1,7 @@
 import json
+import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +13,9 @@ from .errors import AppError
 from .ingest.seed import seed
 from .mcp.server import CURRENT_USER_ID, mcp
 from .services.auth import user_from_token
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agent.api import cors_origins, router as agent_router  # noqa: E402
 
 
 class MCPAuthMiddleware:
@@ -72,8 +77,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Twiggy Commerce API", version="1.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=cors_origins(), allow_methods=["*"], allow_headers=["*"])
 app.include_router(router)
+app.include_router(agent_router)
 
 
 @app.exception_handler(AppError)

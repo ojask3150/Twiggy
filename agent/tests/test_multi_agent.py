@@ -297,3 +297,4 @@ def test_verifier_blocks_preview_on_closed_restaurant_and_violations():
 def test_postgres_url_normalization_helper():
     assert normalize_postgres_url("postgresql+psycopg://u:p@h/db") == "postgresql://u:p@h/db"
     assert normalize_postgres_url("postgresql://u:p@h/db") == "postgresql://u:p@h/db"
+    assert normalize_postgres_url("postgres://u:p@h/db") == "postgresql://u:p@h/db"

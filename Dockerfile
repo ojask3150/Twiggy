@@ -4,6 +4,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY data ./data
 COPY backend ./backend
+COPY agent ./agent
 COPY scripts ./scripts
 WORKDIR /app/backend
 ENV PYTHONUNBUFFERED=1

@@ -1,6 +1,6 @@
 # SSE event contract (draft for the agent service / Phase 6)
 
-Transport: `GET /api/chat/stream?session_id=...` (or POST-SSE from the agent service), `text/event-stream`.
+Transport: `POST /api/agent/chat` with JSON `{"message": "...", "session_id": "..."}` (Bearer token required), `text/event-stream`. Reconnect/replay uses `GET /api/agent/stream?session_id=...&last_event_id=...` (or `Last-Event-ID` header). Session restore is `GET /api/agent/sessions/{session_id}`; reset is `DELETE /api/agent/sessions/{session_id}`.
 Each event: `event: <name>\ndata: <one-line JSON>\n\n`.
 Every `data` JSON includes `type` (same as event name), `seq` (monotonic int per session), `ts` (ISO-8601 UTC).
 The agent service emits these; the frontend session should handle unknown event names by ignoring them.

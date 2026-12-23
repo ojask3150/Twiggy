@@ -98,6 +98,7 @@ class TurnResult:
     events: list[dict] = field(default_factory=list)
     interrupted: bool = False
     route: str | None = None
+    last_order_id: str | None = None
 
 
 def _cart_hash(cart: dict | None) -> str:
@@ -147,11 +148,13 @@ class Agent:
         checkpointer: Any | None = None,
         max_history_turns: int = MAX_HISTORY_TURNS,
         max_agent_steps: int = MAX_AGENT_STEPS,
+        event_sink: Any | None = None,
     ):
         self.llm = llm
         self.mcp = mcp
         self.max_history_turns = max_history_turns
         self.max_agent_steps = max_agent_steps
+        self._event_sink = event_sink
         self.checkpointer = checkpointer if checkpointer is not None else make_memory_checkpointer()
         self._graph = self._build_graph()
 
@@ -203,10 +206,40 @@ class Agent:
 
     # --- deterministic tool helper ----------------------------------------
 
+    def _emit_event(self, event_type: str, payload: dict | None = None) -> None:
+        if self._event_sink is None:
+            return
+        event = {"type": event_type}
+        if payload:
+            event.update(payload)
+        try:
+            self._event_sink(event)
+        except Exception:
+            pass
+
+    def _emit_confirmation_request(self, pending: dict, question: str) -> None:
+        self._emit_event("confirmation_request", {
+            "confirmation_id": pending.get("confirmation_id"),
+            "expires_at": pending.get("expires_at"),
+            "restaurant": pending.get("restaurant"),
+            "items": pending.get("items"),
+            "total": pending.get("total"),
+            "eta_minutes": pending.get("eta_minutes"),
+            "delivery_address": pending.get("delivery_address"),
+            "requires_high_value_ack": pending.get("requires_high_value_ack", False),
+            "over_budget": pending.get("over_budget", False),
+            "budget": pending.get("budget"),
+            "question": question,
+        })
+
     async def _call_tool_det(
         self, name: str, arguments: dict, turn: int, trace: list[dict], call_id: str | None = None
     ):
         rec = TraceRecorder(turn=turn, entries=list(trace or []))
+        cid = call_id or f"call_{name}_{turn}"
+        self._emit_event("tool_call", {
+            "call_id": cid, "tool": name, "arguments": arguments or {}, "status": "running",
+        })
         started = time.perf_counter()
         ok, result, error = True, None, None
         try:
@@ -223,8 +256,14 @@ class Agent:
             result=result if ok else None,
             error=None if ok else error,
             ok=ok, latency_ms=latency_ms,
-            call_id=call_id or f"call_{name}_{turn}",
+            call_id=cid,
         )
+        self._emit_event("tool_result", {
+            "call_id": cid, "tool": name, "ok": ok, "latency_ms": latency_ms,
+            "result": result if ok else None, "error": None if ok else error,
+        })
+        if ok and name in ("view_cart", "add_to_cart") and isinstance(result, dict) and "items" in result:
+            self._emit_event("cart_update", {"cart": result})
         return ok, result, error, rec.entries
 
     # --- LLM tool loop used by clarifier/search/cart ----------------------
@@ -322,6 +361,10 @@ class Agent:
             })
             for p in parsed:
                 name, args = p["name"], p["arguments"]
+                self._emit_event("tool_call", {
+                    "call_id": p["id"], "tool": name, "arguments": args or {},
+                    "status": "running",
+                })
                 if name not in allowed:
                     err = {
                         "code": "TOOL_NOT_ALLOWED",
@@ -329,6 +372,10 @@ class Agent:
                         "hint": None,
                     }
                     rec.record(name, args, error=err, ok=False, latency_ms=0, call_id=p["id"])
+                    self._emit_event("tool_result", {
+                        "call_id": p["id"], "tool": name, "ok": False, "latency_ms": 0,
+                        "result": None, "error": err,
+                    })
                     messages.append({
                         "role": "tool", "tool_call_id": p["id"], "name": name,
                         "content": json.dumps({"error": err}),
@@ -353,11 +400,16 @@ class Agent:
                     error=None if ok else error,
                     ok=ok, latency_ms=latency_ms, call_id=p["id"],
                 )
+                self._emit_event("tool_result", {
+                    "call_id": p["id"], "tool": name, "ok": ok, "latency_ms": latency_ms,
+                    "result": result if ok else None, "error": None if ok else error,
+                })
                 executed.append(name)
                 if ok and name == "add_to_cart":
                     mutations.append(name)
                 if ok and name in ("view_cart", "add_to_cart") and isinstance(result, dict) and "items" in result:
                     cart = result
+                    self._emit_event("cart_update", {"cart": result})
                 messages.append({
                     "role": "tool", "tool_call_id": p["id"], "name": name,
                     "content": json.dumps(result if ok else {"error": error}, ensure_ascii=False),
@@ -642,7 +694,9 @@ class Agent:
             "stage": "confirm",
         }
         texts = [t for t in (state.get("agent_texts") or []) if t]
-        texts.append(_format_preview(preview))
+        preview_text = _format_preview(preview)
+        texts.append(preview_text)
+        self._emit_confirmation_request(pending, "Place this order?")
         return {
             "preview": preview,
             "pending": pending,
@@ -722,23 +776,27 @@ class Agent:
         updated = {**pending, "requires_high_value_ack": requires_high, "over_budget": over_budget}
         if requires_high and not updated.get("high_value_ack"):
             updated["stage"] = "high_value_ack"
+            question = (
+                f"Total Rs {total} is above Rs 2000. "
+                "Please reply yes again to confirm this high-value order."
+            )
             updates.update({
                 "pending": updated, "confirmed": False, "route": "need_ack",
-                "final_text": (
-                    f"Total Rs {total} is above Rs 2000. "
-                    "Please reply yes again to confirm this high-value order."
-                ),
+                "final_text": question,
             })
+            self._emit_confirmation_request(updated, question)
             return updates
         if over_budget and not updated.get("over_budget_ack"):
             updated["stage"] = "over_budget_ack"
+            question = (
+                f"This order total Rs {total} exceeds your budget Rs {budget}. "
+                "Please reply yes to explicitly confirm you want to proceed over budget."
+            )
             updates.update({
                 "pending": updated, "confirmed": False, "route": "need_ack",
-                "final_text": (
-                    f"This order total Rs {total} exceeds your budget Rs {budget}. "
-                    "Please reply yes to explicitly confirm you want to proceed over budget."
-                ),
+                "final_text": question,
             })
+            self._emit_confirmation_request(updated, question)
             return updates
         updated["stage"] = "confirmed"
         updates.update({"pending": updated, "confirmed": True, "route": "confirm"})
@@ -909,6 +967,7 @@ class Agent:
             "cancellable": status in ("PLACED", "ACCEPTED"),
         }
         events = list(state.get("events") or []) + [event]
+        self._emit_event("order_update", event)
         return {
             "final_text": (
                 f"Order {order_id} is {status}. ETA remaining {result.get('eta_remaining_minutes')} min."
@@ -925,6 +984,10 @@ class Agent:
     async def get_thread_state(self, thread_id: str = "default") -> dict:
         snap = await self._graph.aget_state({"configurable": {"thread_id": thread_id}})
         return dict(snap.values or {})
+
+    async def get_thread_snapshot(self, thread_id: str = "default") -> dict:
+        snap = await self._graph.aget_state({"configurable": {"thread_id": thread_id}})
+        return {"values": dict(snap.values or {}), "next": list(snap.next or ())}
 
     async def run_turn(
         self,
@@ -1070,4 +1133,5 @@ class Agent:
             events=list(vals2.get("events") or []),
             interrupted=bool(snap2.next),
             route=vals2.get("route"),
+            last_order_id=vals2.get("last_order_id"),
         )

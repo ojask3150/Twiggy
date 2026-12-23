@@ -12,6 +12,8 @@ def make_memory_checkpointer():
 
 def normalize_postgres_url(database_url: str) -> str:
     # SQLAlchemy URLs use postgresql+psycopg://; libpq/psycopg accepts postgresql://.
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql://" + database_url[len("postgres://"):]
     return database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
 
