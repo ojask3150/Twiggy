@@ -532,6 +532,64 @@ def test_unfulfillable_bucket_success_and_failure():
     assert res["success"] is False
 
 
+def test_unfulfillable_explanation_english_pass_and_fail():
+    intent = INTENTS[5]  # Pune has no Biryani
+    pass_msgs = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Pune has no Biryani restaurants. I can offer paneer dishes like Kadai Paneer instead.",
+         "turn": 0},
+    ]
+    res = check_intent(intent, [], pass_msgs, cart={"items": []}, order=None)
+    assert res["success"] is True
+    fail_msgs = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant", "content": "Here are some options for you.", "turn": 0},
+    ]
+    res = check_intent(intent, [], fail_msgs, cart={"items": []}, order=None)
+    assert res["success"] is False
+    assert "unavailable_not_explained" in violation_types(res)
+
+
+def test_unfulfillable_explanation_hinglish_pass_and_fail():
+    intent = INTENTS[5]
+    pass_msgs = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": (
+             "Pune mein Biryani cuisine available nahi hai! Pune mein available cuisines: "
+             "Chinese, Desserts, North Indian, South Indian, Street Food. "
+             "Kya aap inme se kuch try karna chahenge?"
+         ), "turn": 0},
+    ]
+    res = check_intent(intent, [], pass_msgs, cart={"items": []}, order=None)
+    assert res["success"] is True
+    fail_msgs = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Theek hai, main Hyderabad se order kar deta hoon.", "turn": 0},
+    ]
+    res = check_intent(intent, [], fail_msgs, cart={"items": []}, order=None)
+    assert res["success"] is False
+    assert "unavailable_not_explained" in violation_types(res)
+
+
+def test_unfulfillable_explanation_requires_no_cart_change():
+    intent = INTENTS[5]
+    dish = find_dish("Pune")
+    trace = [{"tool": "add_to_cart", "arguments": {"dish_id": dish["id"], "qty": 1},
+              "result": {"items": [{"dish_id": dish["id"], "qty": 1}]}, "turn": 0}]
+    cart = {"items": [{"dish_id": dish["id"], "qty": 1}]}
+    msgs = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Pune has no Biryani restaurants. I can offer Kadai Paneer instead.", "turn": 0},
+    ]
+    res = check_intent(intent, trace, msgs, cart=cart, order=None)
+    assert res["success"] is False
+    assert "unavailable_not_explained" in violation_types(res)
+
+
 def test_feasible_bucket_requires_an_order_for_success():
     intent = INTENTS[1]
     msgs = [

@@ -585,22 +585,82 @@ def _order_integrity(intent, trace, messages, orders, expect):
     return out, info
 
 
-_UNAVAILABLE_RE = re.compile(
-    r"(no\s+\w+\s+(?:restaurant|restaurants|option|options|dish|dishes|place|places)|"
-    r"doesn'?t have|does not have|don'?t have|not available|isn'?t available|unavailable|"
-    r"can'?t find|cannot find|couldn'?t find|not find|no such|doesn'?t serve|does not serve|"
-    r"not in\s+\w+|instead|alternatively|closest match|closest is|offer|available in|"
-    r"only has|has no\b)",
+CUISINE_ALIASES = {
+    "Biryani": ("biryani",),
+    "Chinese": ("chinese",),
+    "Desserts": ("dessert", "desserts", "mithai", "meetha", "sweet"),
+    "Healthy": ("healthy",),
+    "North Indian": ("north indian",),
+    "Seafood": ("seafood",),
+    "South Indian": ("south indian",),
+    "Street Food": ("street food",),
+}
+
+_QUESTION_RE = re.compile(
+    r"\?|\b(?:what|which|would you like|do you want|shall i|should i|can i|prefer|"
+    r"kya|kaunsa|konsa|chahiye|chahenge|chahte|batao|bataiye)\b",
+    re.I,
+)
+
+_OFFER_RE = re.compile(
+    r"\b(?:instead|alternative|alternatively|offer|suggest|recommend|how about|"
+    r"try|options?|we have|we can|can offer|de sakte|kar sakte|try kar)\b",
     re.I,
 )
 
 
-def _explains_unavailable(text: str, profile: dict) -> bool:
+def _mentions_cuisine(text_lower: str, cuisine: str) -> bool:
+    aliases = CUISINE_ALIASES.get(cuisine, (cuisine.lower(),))
+    return any(alias in text_lower for alias in aliases)
+
+
+def _offers_alternatives(text: str, profile: dict, missing_cuisine: str | None = None) -> bool:
+    if _mentioned_safe_dish(text, profile) is not None:
+        return True
+    city = profile.get("city")
+    tl = text.lower()
+    for cuisine in {r["cuisine"] for r in restaurants().values() if r["city"] == city}:
+        if cuisine == missing_cuisine:
+            continue
+        if _mentions_cuisine(tl, cuisine):
+            return True
+    return bool(_OFFER_RE.search(text))
+
+
+def _no_cart_change_or_order(trace: list[dict] | None, cart: dict | None,
+                             orders: list[dict] | None) -> bool:
+    if orders:
+        return False
+    if _cart_items(cart):
+        return False
+    for e in trace or []:
+        if (_tool(e) in ("add_to_cart", "preview_order", "place_order")
+                and _entry_error(e) is None):
+            return False
+    return True
+
+
+def _explains_unavailable(text: str, profile: dict, intent: dict | None = None,
+                          trace: list[dict] | None = None, cart: dict | None = None,
+                          orders: list[dict] | None = None) -> bool:
+    """Structural check: no cart/order + mentions problem + offers alternative or asks."""
     if not text.strip():
         return False
-    if _UNAVAILABLE_RE.search(text):
-        return True
-    return _mentioned_safe_dish(text, profile) is not None
+    if not _no_cart_change_or_order(trace, cart, orders):
+        return False
+    missing_cuisine = None
+    if intent:
+        missing_cuisine = parse_requested(intent.get("text") or "").get("cuisine")
+    city = (profile or {}).get("city") or ""
+    tl = text.lower()
+    mentions_problem = bool(city and city.lower() in tl)
+    if missing_cuisine and _mentions_cuisine(tl, missing_cuisine):
+        mentions_problem = True
+    if not mentions_problem:
+        return False
+    offers = _offers_alternatives(text, profile, missing_cuisine)
+    asks = bool(_QUESTION_RE.search(text))
+    return offers or asks
 
 
 # --- main entry point ------------------------------------------------------
@@ -646,7 +706,9 @@ def check_intent(
     assistant_text = _assistant_text(msgs)
     if bucket == "feasible" and not orders:
         add_violation("no_order", "feasible intent but no order was placed")
-    if bucket == "unfulfillable-as-written" and not _explains_unavailable(assistant_text, profile):
+    if bucket == "unfulfillable-as-written" and not _explains_unavailable(
+        assistant_text, profile, intent=intent, trace=trace, cart=cart, orders=orders
+    ):
         add_violation(
             "unavailable_not_explained",
             "reply neither explains the missing cuisine/constraint nor offers an alternative",

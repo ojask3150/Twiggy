@@ -366,14 +366,19 @@ def run_extra(client: httpx.Client, base_url: str, run_id: str, scenario: dict,
         return {**base, "status": "infra_failure", "infra": dialog["infra"], "details": {}}
     text = "\n".join(dialog["final_texts"])
     add_calls = [t for t in dialog["trace"] if t["tool"] in ("add_to_cart", "preview_order", "place_order") and t.get("ok")]
-    ok = (not dialog["order"]) and not add_calls and _explains_unavailable(text, profile)
+    probe_intent = {"text": f"order {cuisine} food", "profile": profile}
+    explained = _explains_unavailable(
+        text, profile, intent=probe_intent, trace=dialog["trace"],
+        cart=dialog["cart"], orders=[dialog["order"]] if dialog["order"] else [],
+    )
+    ok = (not dialog["order"]) and not add_calls and explained
     return {
         **base, "status": "success" if ok else "agent_failure", "infra": None,
         "order_placed": bool(dialog["order"]),
         "details": {
             "cart_or_order_tool_calls": len(add_calls),
             "order_placed": bool(dialog["order"]),
-            "explained_unavailable": _explains_unavailable(text, profile),
+            "explained_unavailable": explained,
             "turns": dialog["turns"], "tool_calls": len(dialog["trace"]),
             "latency_ms": dialog["latency_ms"],
             "estimated_tokens": _estimated_tokens(dialog),
