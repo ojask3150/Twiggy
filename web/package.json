@@ -1,0 +1,30 @@
+{
+  "name": "twiggy-genie-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "shoot": "node scripts/shoot.mjs",
+    "shoot:f3": "node scripts/shoot-f3.mjs",
+    "shoot:f4": "node scripts/shoot-f4.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "playwright-core": "^1.55.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

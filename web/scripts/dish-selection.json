@@ -1,0 +1,462 @@
+[
+  {
+    "dish": "Egg Biryani",
+    "slug": "egg-biryani",
+    "id": "35071825",
+    "photographer": "miltonphotography",
+    "page": "https://www.pexels.com/photo/delicious-egg-biryani-with-sides-on-pink-background-35071825/",
+    "image": "https://images.pexels.com/photos/35071825/pexels-photo-35071825.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/35071825/pexels-photo-35071825/free-photo-of-delicious-egg-biryani-with-sides-on-pink-background.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Appetizing egg biryani served with traditional sides, beautifully arranged on a vibrant pink background."
+  },
+  {
+    "dish": "Hyderabadi Chicken Biryani",
+    "slug": "hyderabadi-chicken-biryani",
+    "id": "23830980",
+    "photographer": "sarabjeet-singh-1227495373",
+    "page": "https://www.pexels.com/photo/close-up-of-a-dish-with-rice-and-chicken-23830980/",
+    "image": "https://images.pexels.com/photos/23830980/pexels-photo-23830980.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/23830980/pexels-photo-23830980/free-photo-of-close-up-of-a-dish-with-rice-and-chicken.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of flavorful chicken biryani garnished with mint leaves, perfect for a savory meal."
+  },
+  {
+    "dish": "Mutton Biryani",
+    "slug": "mutton-biryani",
+    "id": "9609856",
+    "photographer": "prabal",
+    "page": "https://www.pexels.com/photo/a-rice-meal-in-a-ceramic-bowl-9609856/",
+    "image": "https://images.pexels.com/photos/9609856/pexels-photo-9609856.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/9609856/pexels-photo-9609856.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Savor the rich flavors of lamb biryani, perfectly spiced and served with traditional sides."
+  },
+  {
+    "dish": "Paneer Biryani",
+    "slug": "paneer-biryani",
+    "id": "9609859",
+    "photographer": "prabal",
+    "page": "https://www.pexels.com/photo/rice-with-meat-and-bowls-with-sauces-9609859/",
+    "image": "https://images.pexels.com/photos/9609859/pexels-photo-9609859.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/9609859/pexels-photo-9609859.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Savor the vibrant flavors of paneer biryani served with traditional Indian sauces in a rustic setting."
+  },
+  {
+    "dish": "Veg Dum Biryani",
+    "slug": "veg-dum-biryani",
+    "id": "7593267",
+    "photographer": "ahmad-no-more-1880480",
+    "page": "https://www.pexels.com/photo/indian-cuisine-in-pan-7593267/",
+    "image": "https://images.pexels.com/photos/7593267/pexels-photo-7593267.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/7593267/pexels-photo-7593267.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Top view of colorful biryani with vegetables in a metal bowl, showcasing Indian cuisine."
+  },
+  {
+    "dish": "Chilli Paneer",
+    "slug": "chilli-paneer",
+    "id": "29631468",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/spicy-indo-chinese-chili-paneer-on-plate-29631468/",
+    "image": "https://images.pexels.com/photos/29631468/pexels-photo-29631468.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29631468/pexels-photo-29631468/free-photo-of-spicy-indo-chinese-chili-paneer-on-plate.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious spicy Indo-Chinese chili paneer served on a white plate. Perfect appetizer or side dish."
+  },
+  {
+    "dish": "Egg Fried Rice",
+    "slug": "egg-fried-rice",
+    "id": "28503583",
+    "photographer": "nano-erdozain-120534369",
+    "page": "https://www.pexels.com/photo/delicious-fried-rice-with-sliced-omelette-garnish-28503583/",
+    "image": "https://images.pexels.com/photos/28503583/pexels-photo-28503583.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/28503583/pexels-photo-28503583/free-photo-of-delicious-fried-rice-with-sliced-omelette-garnish.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Fried rice topped with a neatly sliced omelette and garnished with chives and chili."
+  },
+  {
+    "dish": "Kung Pao Chicken",
+    "slug": "kung-pao-chicken",
+    "id": "30708204",
+    "photographer": "shootsaga",
+    "page": "https://www.pexels.com/photo/delicious-kung-pao-chicken-on-white-plate-30708204/",
+    "image": "https://images.pexels.com/photos/30708204/pexels-photo-30708204.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/30708204/pexels-photo-30708204/free-photo-of-delicious-kung-pao-chicken-on-white-plate.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Tasty Kung Pao chicken dish served on a white plate with garnish, showcasing vibrant colors and textures."
+  },
+  {
+    "dish": "Schezwan Fried Rice",
+    "slug": "schezwan-fried-rice",
+    "id": "35071826",
+    "photographer": "miltonphotography",
+    "page": "https://www.pexels.com/photo/vegetable-fried-rice-with-sauces-on-plate-35071826/",
+    "image": "https://images.pexels.com/photos/35071826/pexels-photo-35071826.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/35071826/pexels-photo-35071826/free-photo-of-vegetable-fried-rice-with-sauces-on-plate.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious vegetable fried rice served with green and red sauces, displayed on a colorful background."
+  },
+  {
+    "dish": "Veg Hakka Noodles",
+    "slug": "veg-hakka-noodles",
+    "id": "14457500",
+    "photographer": "tanish-pathania-201200952",
+    "page": "https://www.pexels.com/photo/close-up-shot-of-delicious-instant-noodles-on-black-ceramic-plate-14457500/",
+    "image": "https://images.pexels.com/photos/14457500/pexels-photo-14457500.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/14457500/pexels-photo-14457500.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A serving of tasty Asian noodles with vegetables in a black bowl on vibrant pink background."
+  },
+  {
+    "dish": "Veg Manchurian",
+    "slug": "veg-manchurian",
+    "id": "29631489",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/delicious-indo-chinese-cuisine-manchurian-dish-29631489/",
+    "image": "https://images.pexels.com/photos/29631489/pexels-photo-29631489.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29631489/pexels-photo-29631489/free-photo-of-delicious-indo-chinese-cuisine-manchurian-dish.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Savor the flavors of spicy Manchurian balls garnished with fresh greens in a white bowl."
+  },
+  {
+    "dish": "Chocolate Brownie",
+    "slug": "chocolate-brownie",
+    "id": "33312981",
+    "photographer": "busra-yurt-2148943872",
+    "page": "https://www.pexels.com/photo/delicious-chocolate-brownie-dessert-with-toppings-33312981/",
+    "image": "https://images.pexels.com/photos/33312981/pexels-photo-33312981.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/33312981/pexels-photo-33312981/free-photo-of-delicious-chocolate-brownie-dessert-with-toppings.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of a decadent chocolate brownie drizzled with rich chocolate sauce. Ideal for food lovers."
+  },
+  {
+    "dish": "Fruit Custard",
+    "slug": "fruit-custard",
+    "id": "40288986",
+    "photographer": "msaimakin",
+    "page": "https://www.pexels.com/photo/creamy-custard-with-fresh-pomegranate-seeds-40288986/",
+    "image": "https://images.pexels.com/photos/40288986/pexels-photo-40288986.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/40288986/pexels-photo-40288986/free-photo-of-creamy-custard-with-fresh-pomegranate-seeds.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious creamy custard topped with fresh pomegranate seeds on a vibrant red background."
+  },
+  {
+    "dish": "Gulab Jamun",
+    "slug": "gulab-jamun",
+    "id": "7406888",
+    "photographer": "vindhya",
+    "page": "https://www.pexels.com/photo/gulab-jamun-in-syrup-7406888/",
+    "image": "https://images.pexels.com/photos/7406888/pexels-photo-7406888.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/7406888/pexels-photo-7406888.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Indulge in a mouth-watering close-up of syrup-soaked Indian dessert Gulab Jamun."
+  },
+  {
+    "dish": "Peanut Chikki",
+    "slug": "peanut-chikki",
+    "id": "5865648",
+    "photographer": "rachel-claire",
+    "page": "https://www.pexels.com/photo/sesame-seed-candy-with-peanuts-on-a-wooden-tray-5865648/",
+    "image": "https://images.pexels.com/photos/5865648/pexels-photo-5865648.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/5865648/pexels-photo-5865648.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of sesame and peanut brittle on a wooden serving tray, with rustic decor."
+  },
+  {
+    "dish": "Rasmalai",
+    "slug": "rasmalai",
+    "id": "8788869",
+    "photographer": "divigraphy",
+    "page": "https://www.pexels.com/photo/round-foods-in-a-bowl-8788869/",
+    "image": "https://images.pexels.com/photos/8788869/pexels-photo-8788869.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/8788869/pexels-photo-8788869.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious homemade rasgulla dessert in an elegant bowl, showcasing traditional Indian cuisine."
+  },
+  {
+    "dish": "Grilled Chicken Bowl",
+    "slug": "grilled-chicken-bowl",
+    "id": "27969809",
+    "photographer": "valeriya",
+    "page": "https://www.pexels.com/photo/a-bowl-of-salad-with-chicken-vegetables-and-dressing-27969809/",
+    "image": "https://images.pexels.com/photos/27969809/pexels-photo-27969809.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/27969809/pexels-photo-27969809/free-photo-of-a-bowl-of-salad-with-chicken-vegetables-and-dressing.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Vibrant salad bowl featuring grilled chicken, fresh vegetables, and a drizzle of dressing."
+  },
+  {
+    "dish": "Millet Khichdi",
+    "slug": "millet-khichdi",
+    "id": "6363501",
+    "photographer": "thomas-nahar-15365650",
+    "page": "https://www.pexels.com/photo/a-delicious-khichdi-with-red-chilies-and-coriander-leaves-6363501/",
+    "image": "https://images.pexels.com/photos/6363501/pexels-photo-6363501.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/6363501/pexels-photo-6363501.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A vibrant Indian khichdi dish served with chilies and papad, perfect for a spicy meal."
+  },
+  {
+    "dish": "Paneer Tikka Salad",
+    "slug": "paneer-tikka-salad",
+    "id": "20395267",
+    "photographer": "jack-baghel-2199968",
+    "page": "https://www.pexels.com/photo/a-dish-with-green-sauce-on-the-side-20395267/",
+    "image": "https://images.pexels.com/photos/20395267/pexels-photo-20395267.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/20395267/pexels-photo-20395267/free-photo-of-a-dish-with-green-sauce-on-the-side.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Plate of flavorful paneer tikka served with mint chutney and onion salad on a table."
+  },
+  {
+    "dish": "Quinoa Salad",
+    "slug": "quinoa-salad",
+    "id": "5175508",
+    "photographer": "shameel-mukkath-3421394",
+    "page": "https://www.pexels.com/photo/food-on-a-plate-5175508/",
+    "image": "https://images.pexels.com/photos/5175508/pexels-photo-5175508.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/5175508/pexels-photo-5175508.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Top view of a fresh quinoa salad with avocado, tomato, and creamy dressing on a plate."
+  },
+  {
+    "dish": "Sprouts Chaat",
+    "slug": "sprouts-chaat",
+    "id": "6613054",
+    "photographer": "mikhail-nilov",
+    "page": "https://www.pexels.com/photo/mung-beans-on-white-ceramic-bowl-6613054/",
+    "image": "https://images.pexels.com/photos/6613054/pexels-photo-6613054.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/6613054/pexels-photo-6613054.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A variety of food bowls featuring mung beans, displayed on a reflective surface."
+  },
+  {
+    "dish": "Aloo Paratha",
+    "slug": "aloo-paratha",
+    "id": "20408462",
+    "photographer": "jack-baghel-2199968",
+    "page": "https://www.pexels.com/photo/indian-flatbread-with-tomato-and-cream-on-a-plate-20408462/",
+    "image": "https://images.pexels.com/photos/20408462/pexels-photo-20408462.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/20408462/pexels-photo-20408462/free-photo-of-indian-flatbread-with-tomato-and-cream-on-a-plate.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Tasty Indian paratha served with pickle and yogurt on a white plate with cutlery."
+  },
+  {
+    "dish": "Butter Chicken",
+    "slug": "butter-chicken",
+    "id": "29685054",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/delicious-indian-butter-chicken-in-copper-pan-29685054/",
+    "image": "https://images.pexels.com/photos/29685054/pexels-photo-29685054.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29685054/pexels-photo-29685054/free-photo-of-delicious-indian-butter-chicken-in-copper-pan.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Creamy Indian butter chicken served in a traditional copper pan, garnished with cream and butter. Perfect for culinary themes."
+  },
+  {
+    "dish": "Chole Bhature",
+    "slug": "chole-bhature",
+    "id": "11818239",
+    "photographer": "yash-acharya-214379065",
+    "page": "https://www.pexels.com/photo/food-streetfood-11818239/",
+    "image": "https://images.pexels.com/photos/11818239/pexels-photo-11818239.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/11818239/pexels-photo-11818239.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious chole bhature meal served on black plates at an Indian restaurant."
+  },
+  {
+    "dish": "Dal Makhani",
+    "slug": "dal-makhani",
+    "id": "37182514",
+    "photographer": "drmkhawarnazir",
+    "page": "https://www.pexels.com/photo/delicious-indian-dal-makhani-in-metal-bowl-37182514/",
+    "image": "https://images.pexels.com/photos/37182514/pexels-photo-37182514.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/37182514/pexels-photo-37182514/free-photo-of-delicious-indian-dal-makhani-in-metal-bowl.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Creamy dal makhani garnished with cream served in a traditional metal bowl on a textured tablecloth."
+  },
+  {
+    "dish": "Jeera Rice",
+    "slug": "jeera-rice",
+    "id": "28674713",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/delicious-indian-jeera-rice-in-ladle-28674713/",
+    "image": "https://images.pexels.com/photos/28674713/pexels-photo-28674713.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/28674713/pexels-photo-28674713/free-photo-of-delicious-indian-jeera-rice-in-ladle.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of flavorful Indian Jeera rice garnished with cilantro, served in a ladle."
+  },
+  {
+    "dish": "Kadai Paneer",
+    "slug": "kadai-paneer",
+    "id": "29684990",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/spicy-indian-curry-in-traditional-kadai-29684990/",
+    "image": "https://images.pexels.com/photos/29684990/pexels-photo-29684990.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29684990/pexels-photo-29684990/free-photo-of-spicy-indian-curry-in-traditional-kadai.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious spicy Indian curry served in a traditional kadai, showcasing vibrant colors and rich textures."
+  },
+  {
+    "dish": "Paneer Butter Masala",
+    "slug": "paneer-butter-masala",
+    "id": "9609838",
+    "photographer": "prabal",
+    "page": "https://www.pexels.com/photo/paneer-butter-masala-9609838/",
+    "image": "https://images.pexels.com/photos/9609838/pexels-photo-9609838.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/9609838/pexels-photo-9609838.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A mouth-watering overhead view of paneer makhani with creamy texture, garnished with herbs."
+  },
+  {
+    "dish": "Rogan Josh",
+    "slug": "rogan-josh",
+    "id": "30203309",
+    "photographer": "nosh-caterers-2148640437",
+    "page": "https://www.pexels.com/photo/authentic-rogan-josh-surrounded-by-mixed-spices-30203309/",
+    "image": "https://images.pexels.com/photos/30203309/pexels-photo-30203309.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/30203309/pexels-photo-30203309/free-photo-of-authentic-rogan-josh-surrounded-by-mixed-spices.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious Indian rogan josh served in a metal bowl with vibrant spices around it."
+  },
+  {
+    "dish": "Crab Masala",
+    "slug": "crab-masala",
+    "id": "35267288",
+    "photographer": "miltonphotography",
+    "page": "https://www.pexels.com/photo/delicious-crab-curry-with-lemons-and-tomato-35267288/",
+    "image": "https://images.pexels.com/photos/35267288/pexels-photo-35267288.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/35267288/pexels-photo-35267288/free-photo-of-delicious-crab-curry-with-lemons-and-tomato.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Savory crab curry served with lemon slices and tomato on a black platter."
+  },
+  {
+    "dish": "Fish Fry",
+    "slug": "fish-fry",
+    "id": "37316378",
+    "photographer": "krishclicknature",
+    "page": "https://www.pexels.com/photo/traditional-indian-fish-fry-in-iron-kadhai-37316378/",
+    "image": "https://images.pexels.com/photos/37316378/pexels-photo-37316378.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/37316378/pexels-photo-37316378/free-photo-of-traditional-indian-fish-fry-in-iron-kadhai.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Crispy fish frying in an iron kadhai, showcasing authentic homemade Indian cooking."
+  },
+  {
+    "dish": "Prawn Curry",
+    "slug": "prawn-curry",
+    "id": "15059057",
+    "photographer": "shameel-mukkath-3421394",
+    "page": "https://www.pexels.com/photo/close-up-photo-of-shrimp-curry-with-green-rice-15059057/",
+    "image": "https://images.pexels.com/photos/15059057/pexels-photo-15059057.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/15059057/pexels-photo-15059057/free-photo-of-close-up-photo-of-shrimp-curry-with-green-rice.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of spicy prawn curry with vibrant green herbed rice, garnished beautifully."
+  },
+  {
+    "dish": "Veg Thali",
+    "slug": "veg-thali",
+    "id": "36885763",
+    "photographer": "subhrajyoti-paul-447200412",
+    "page": "https://www.pexels.com/photo/traditional-indian-thali-with-various-dishes-36885763/",
+    "image": "https://images.pexels.com/photos/36885763/pexels-photo-36885763.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/36885763/pexels-photo-36885763/free-photo-of-traditional-indian-thali-with-various-dishes.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A traditional Indian thali featuring rice, curry, dal, and more, on a brass plate."
+  },
+  {
+    "dish": "Chettinad Chicken",
+    "slug": "chettinad-chicken",
+    "id": "29684985",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/spicy-chicken-curry-in-traditional-kadai-29684985/",
+    "image": "https://images.pexels.com/photos/29684985/pexels-photo-29684985.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29684985/pexels-photo-29684985/free-photo-of-spicy-chicken-curry-in-traditional-kadai.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious spicy chicken curry served in a traditional Indian kadai, garnished with cilantro."
+  },
+  {
+    "dish": "Idli Sambar",
+    "slug": "idli-sambar",
+    "id": "35514447",
+    "photographer": "mahesh-kumar-ganesan-2148232589",
+    "page": "https://www.pexels.com/photo/delicious-south-indian-idli-sambar-meal-35514447/",
+    "image": "https://images.pexels.com/photos/35514447/pexels-photo-35514447.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/35514447/pexels-photo-35514447/free-photo-of-delicious-south-indian-idli-sambar-meal.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "A top view of a traditional South Indian idli sambar meal served on a silver plate."
+  },
+  {
+    "dish": "Lemon Rice",
+    "slug": "lemon-rice",
+    "id": "4595312",
+    "photographer": "shiva-kumar-146021",
+    "page": "https://www.pexels.com/photo/pulihora-on-white-ceramic-bowl-4595312/",
+    "image": "https://images.pexels.com/photos/4595312/pexels-photo-4595312.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/4595312/pexels-photo-4595312.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious tamarind rice with peanuts, chili peppers, and mangoes, a traditional Indian dish."
+  },
+  {
+    "dish": "Masala Dosa",
+    "slug": "masala-dosa",
+    "id": "12392915",
+    "photographer": "saveurssecretes",
+    "page": "https://www.pexels.com/photo/close-up-of-food-12392915/",
+    "image": "https://images.pexels.com/photos/12392915/pexels-photo-12392915.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/12392915/pexels-photo-12392915.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of crispy masala dosa served with coconut chutney and sambar."
+  },
+  {
+    "dish": "Medu Vada",
+    "slug": "medu-vada",
+    "id": "38201889",
+    "photographer": "muhammed-shasal-a-v-469318555",
+    "page": "https://www.pexels.com/photo/traditional-indian-breakfast-on-banana-leaf-38201889/",
+    "image": "https://images.pexels.com/photos/38201889/pexels-photo-38201889.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/38201889/pexels-photo-38201889/free-photo-of-traditional-indian-breakfast-on-banana-leaf.png?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Crispy vadas with chutneys and sambar served on banana leaf - classic South Indian breakfast."
+  },
+  {
+    "dish": "Mysore Masala Dosa",
+    "slug": "mysore-masala-dosa",
+    "id": "32229637",
+    "photographer": "nikhilxbhatia",
+    "page": "https://www.pexels.com/photo/traditional-south-indian-masala-dosa-on-banana-leaf-32229637/",
+    "image": "https://images.pexels.com/photos/32229637/pexels-photo-32229637.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/32229637/pexels-photo-32229637/free-photo-of-traditional-south-indian-masala-dosa-on-banana-leaf.png?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious masala dosa served on banana leaf with coconut chutney in Mysuru, India."
+  },
+  {
+    "dish": "Rava Upma",
+    "slug": "rava-upma",
+    "id": "20408455",
+    "photographer": "jack-baghel-2199968",
+    "page": "https://www.pexels.com/photo/bowls-and-plate-with-food-20408455/",
+    "image": "https://images.pexels.com/photos/20408455/pexels-photo-20408455.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/20408455/pexels-photo-20408455/free-photo-of-bowls-and-plate-with-food.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious South Indian breakfast served with assorted chutneys and sambar."
+  },
+  {
+    "dish": "Bhel Puri",
+    "slug": "bhel-puri",
+    "id": "35213277",
+    "photographer": "calwin-veigas-1094682019",
+    "page": "https://www.pexels.com/photo/delicious-indian-bhel-puri-snack-in-bowl-35213277/",
+    "image": "https://images.pexels.com/photos/35213277/pexels-photo-35213277.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/35213277/pexels-photo-35213277/free-photo-of-delicious-indian-bhel-puri-snack-in-bowl.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Crispy bhel puri snack mix served in a white bowl with spoon, ready to eat."
+  },
+  {
+    "dish": "Chicken Kathi Roll",
+    "slug": "chicken-kathi-roll",
+    "id": "29173104",
+    "photographer": "kunal-lakhotia-781256899",
+    "page": "https://www.pexels.com/photo/delicious-indian-kathi-rolls-with-chutney-29173104/",
+    "image": "https://images.pexels.com/photos/29173104/pexels-photo-29173104.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/29173104/pexels-photo-29173104/free-photo-of-delicious-indian-kathi-rolls-with-chutney.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Savor these flavorful Indian Kathi Rolls with mint chutney and fresh onion salad, perfect for a quick bite."
+  },
+  {
+    "dish": "Dabeli",
+    "slug": "dabeli",
+    "id": "10675801",
+    "photographer": "nourishmentdecoded",
+    "page": "https://www.pexels.com/photo/food-on-a-plate-10675801/",
+    "image": "https://images.pexels.com/photos/10675801/pexels-photo-10675801.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/10675801/pexels-photo-10675801.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Top view of spicy Indian street food burgers served with flavorful chutney dips."
+  },
+  {
+    "dish": "Pani Puri",
+    "slug": "pani-puri",
+    "id": "13063312",
+    "photographer": "shahbaz-ansari-283673909",
+    "page": "https://www.pexels.com/photo/a-close-up-shot-of-panipuri-on-a-plate-13063312/",
+    "image": "https://images.pexels.com/photos/13063312/pexels-photo-13063312.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/13063312/pexels-photo-13063312.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Close-up of crispy pani puri with flavorful filling, a popular Indian street food snack."
+  },
+  {
+    "dish": "Pav Bhaji",
+    "slug": "pav-bhaji",
+    "id": "7625089",
+    "photographer": "saveurssecretes",
+    "page": "https://www.pexels.com/photo/cooked-food-on-stainless-steel-tray-7625089/",
+    "image": "https://images.pexels.com/photos/7625089/pexels-photo-7625089.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/7625089/pexels-photo-7625089.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Delicious spicy pav bhaji with garnishes, perfect for a flavorful Indian lunch."
+  },
+  {
+    "dish": "Vada Pav",
+    "slug": "vada-pav",
+    "id": "17433353",
+    "photographer": "aditya-mara-425995080",
+    "page": "https://www.pexels.com/photo/a-vada-pav-lunchbox-17433353/",
+    "image": "https://images.pexels.com/photos/17433353/pexels-photo-17433353.jpeg?auto=compress&cs=tinysrgb&w=900",
+    "originalImage": "https://images.pexels.com/photos/17433353/pexels-photo-17433353/free-photo-of-a-vada-pav-lunchbox.jpeg?cs=tinysrgb&dpr=1&w=500",
+    "alt": "Top view of traditional Indian vada pav served with chutneys and spices in a metal platter."
+  }
+]
