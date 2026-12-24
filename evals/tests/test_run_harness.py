@@ -71,6 +71,19 @@ def test_summarize_uses_latest_record_after_resume():
     s = summarize(records)
     assert s["intents_total"] == 1
     assert s["statuses"] == {"success": 1, "agent_failure": 0, "infra_failure": 0}
+    assert s["estimated_tokens"] == 50
+
+
+def test_summarize_token_estimate_ignores_prior_summary_records():
+    records = [
+        {"type": "summary", "estimated_tokens": 999},
+        {"type": "intent", "intent_id": 1, "bucket": "feasible", "status": "success",
+         "latency_ms": 100, "tool_calls": 1, "estimated_tokens": 40,
+         "checker": {"success": True, "violations": []}},
+        {"type": "extra", "kind": "city_probe", "name": "p", "status": "success",
+         "details": {"estimated_tokens": 10}},
+    ]
+    assert summarize(records)["estimated_tokens"] == 50
 
 
 def test_payload_b_and_c_scenarios_name_a_specific_dish():

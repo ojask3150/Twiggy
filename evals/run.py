@@ -455,7 +455,10 @@ def summarize(records: list[dict]) -> dict:
         "avg_tool_calls": round(statistics.mean(tool_calls), 2) if tool_calls else 0,
         "latency_p50_ms": pct(latencies, 50), "latency_p95_ms": pct(latencies, 95),
         "extras": extra_by_kind,
-        "estimated_tokens": sum(r.get("estimated_tokens", 0) for r in records),
+        "estimated_tokens": sum(
+            r.get("estimated_tokens", (r.get("details") or {}).get("estimated_tokens", 0))
+            for r in intents + extras
+        ),
     }
 
 
