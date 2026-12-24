@@ -12,6 +12,7 @@ interface RestaurantCardProps {
   restaurant: RestaurantResult;
   disabled?: boolean;
   onSendMessage: (text: string) => void;
+  onViewMenu?: () => void;
 }
 
 function MiniDish({
@@ -51,7 +52,12 @@ function MiniDish({
   );
 }
 
-export function RestaurantCard({ restaurant, disabled = false, onSendMessage }: RestaurantCardProps) {
+export function RestaurantCard({
+  restaurant,
+  disabled = false,
+  onSendMessage,
+  onViewMenu,
+}: RestaurantCardProps) {
   const visual = restaurantVisual(restaurant.cuisine);
   const open = restaurant.is_open !== false;
   const samples = restaurant.sample_matching_dishes ?? [];
@@ -133,16 +139,40 @@ export function RestaurantCard({ restaurant, disabled = false, onSendMessage }: 
           </ul>
         ) : null}
 
-        <button
-          type="button"
-          className="btn btn-secondary btn-small restaurant-menu-btn"
-          onClick={() => onSendMessage(`Show me the menu for ${restaurant.name} (${restaurant.id})`)}
-          disabled={disabled}
-          aria-label={`Show the menu for ${restaurant.name}`}
-        >
-          Show menu
-          <ArrowRightIcon width={16} height={16} />
-        </button>
+        <div className="restaurant-card-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-small restaurant-menu-btn"
+            onClick={
+              onViewMenu
+                ? onViewMenu
+                : () =>
+                    onSendMessage(`Show me the menu for ${restaurant.name} (${restaurant.id})`)
+            }
+            disabled={disabled}
+            aria-label={
+              onViewMenu
+                ? `View the menu for ${restaurant.name}`
+                : `Show the menu for ${restaurant.name}`
+            }
+          >
+            {onViewMenu ? "View menu" : "Show menu"}
+            <ArrowRightIcon width={16} height={16} />
+          </button>
+          {onViewMenu ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-small home-order-genie-btn"
+              onClick={() =>
+                onSendMessage(`Show me the menu for ${restaurant.name} (${restaurant.id})`)
+              }
+              disabled={disabled}
+              aria-label={`Order from ${restaurant.name} with Genie`}
+            >
+              Order with Genie
+            </button>
+          ) : null}
+        </div>
       </div>
     </article>
   );

@@ -11,6 +11,7 @@ interface ComposerProps {
   pendingConfirmation?: boolean;
   isStreaming?: boolean;
   replyToSpeak?: { id: string; text: string } | null;
+  initialValue?: string | null;
 }
 
 export function Composer({
@@ -19,10 +20,29 @@ export function Composer({
   pendingConfirmation = false,
   isStreaming = disabled,
   replyToSpeak = null,
+  initialValue = null,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const valueRef = useRef("");
   const [value, setValue] = useState("");
+
+  useEffect(() => {
+    if (initialValue && !valueRef.current.trim()) {
+      valueRef.current = initialValue;
+      setValue(initialValue);
+      const timer = window.setTimeout(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        try {
+          el.setSelectionRange(el.value.length, el.value.length);
+        } catch {
+          // Ignore selection API limitations.
+        }
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [initialValue]);
 
   useEffect(() => {
     const el = textareaRef.current;

@@ -8,8 +8,9 @@ import { WorkspaceSkeleton } from "@/components/LoadingSkeleton";
 import { MessageList } from "@/components/MessageList";
 import { SidePanel } from "@/components/SidePanel";
 import { TopBar } from "@/components/TopBar";
-import { reconnectStream, streamChat } from "@/lib/agentStream";
+import { streamChat, reconnectStream } from "@/lib/agentStream";
 import { apiJson, ApiError, isAbortError } from "@/lib/api";
+import { takeChatDraft } from "@/lib/intent";
 import { friendlyError, isAuthError } from "@/lib/messages";
 import {
   createSessionState,
@@ -63,6 +64,7 @@ export function ChatWorkspace() {
   const [slow, setSlow] = useState(false);
   const [restored, setRestored] = useState(false);
   const [speechReply, setSpeechReply] = useState<{ id: string; text: string } | null>(null);
+  const [chatDraft, setChatDraft] = useState<string | null>(null);
 
   const messages = session.messages;
   const cart = session.cart;
@@ -165,6 +167,8 @@ export function ChatWorkspace() {
     async (stored: StoredAuth) => {
       setBootState("loading");
       setBootError(null);
+      const draft = takeChatDraft();
+      if (draft) setChatDraft(draft);
       try {
         const [nextProfile, snapshot, liveCart] = await Promise.all([
           apiJson<Profile>("/api/profile", { token: stored.token }),
@@ -466,6 +470,7 @@ export function ChatWorkspace() {
     cursorRef.current = 0;
     orderStatusRef.current = new Map();
     setRestored(false);
+    setChatDraft(null);
 
     const nextAuth: StoredAuth = { token: currentAuth.token, sessionId: newSessionId() };
     saveAuth(nextAuth);
@@ -563,6 +568,7 @@ export function ChatWorkspace() {
             pendingConfirmation={pendingConfirmation}
             isStreaming={isStreaming}
             replyToSpeak={speechReply}
+            initialValue={chatDraft}
           />
         </section>
 

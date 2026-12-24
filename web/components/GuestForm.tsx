@@ -3,18 +3,22 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiJson } from "@/lib/api";
 import { ALLERGENS, CITIES, DIETS } from "@/lib/constants";
+import { saveGuestPrefs, type GuestPrefs } from "@/lib/intent";
 import { friendlyError } from "@/lib/messages";
 import type { Allergen, City, Diet, EvalTokenRequest, EvalTokenResponse } from "@/lib/types";
 
 interface GuestFormProps {
   onSuccess: (token: string) => void;
+  initial?: GuestPrefs | null;
 }
 
-export function GuestForm({ onSuccess }: GuestFormProps) {
-  const [diet, setDiet] = useState<Diet>("veg");
-  const [allergens, setAllergens] = useState<Allergen[]>([]);
-  const [city, setCity] = useState<City>("Bengaluru");
-  const [budget, setBudget] = useState("");
+export function GuestForm({ onSuccess, initial = null }: GuestFormProps) {
+  const [diet, setDiet] = useState<Diet>(initial?.diet ?? "veg");
+  const [allergens, setAllergens] = useState<Allergen[]>(initial?.allergens ?? []);
+  const [city, setCity] = useState<City>(initial?.city ?? "Bengaluru");
+  const [budget, setBudget] = useState(
+    initial?.budget != null ? String(initial.budget) : "",
+  );
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -65,6 +69,12 @@ export function GuestForm({ onSuccess }: GuestFormProps) {
       const result = await apiJson<EvalTokenResponse>("/api/eval/token", {
         method: "POST",
         body: payload,
+      });
+      saveGuestPrefs({
+        diet,
+        allergens,
+        city,
+        budget: budgetValue ?? null,
       });
       onSuccess(result.token);
     } catch (caught) {

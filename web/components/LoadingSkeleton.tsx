@@ -46,6 +46,48 @@ export function WorkspaceSkeleton() {
   );
 }
 
+export function HomeSkeleton() {
+  return (
+    <div
+      className="skeleton-shell"
+      role="status"
+      aria-busy="true"
+      aria-label="Opening your Home"
+    >
+      <span className="sr-only">Opening your Home... thoda wait.</span>
+      <div className="skeleton-topbar" aria-hidden="true">
+        <Brand href={null} />
+        <div className="skeleton-row">
+          <span className="skeleton-block skeleton-pill" />
+          <span className="skeleton-block skeleton-pill" />
+        </div>
+      </div>
+      <div className="home-skeleton" aria-hidden="true">
+        <div className="skeleton-card">
+          <div className="skeleton-block skeleton-line-lg" style={{ width: "34%" }} />
+          <div className="skeleton-block skeleton-line" style={{ width: "52%", marginTop: 14 }} />
+          <div className="skeleton-row" style={{ marginTop: 14 }}>
+            <span className="skeleton-block skeleton-pill" />
+            <span className="skeleton-block skeleton-pill" />
+          </div>
+        </div>
+        <div className="skeleton-row">
+          <span className="skeleton-block skeleton-pill" />
+          <span className="skeleton-block skeleton-pill" />
+          <span className="skeleton-block skeleton-pill" />
+          <span className="skeleton-block skeleton-pill" />
+        </div>
+        <div className="skeleton-grid">
+          <div className="skeleton-block skeleton-tile" style={{ height: 260 }} />
+          <div className="skeleton-block skeleton-tile" style={{ height: 260 }} />
+          <div className="skeleton-block skeleton-tile" style={{ height: 260 }} />
+          <div className="skeleton-block skeleton-tile" style={{ height: 260 }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ProfileSkeleton() {
   return (
     <div

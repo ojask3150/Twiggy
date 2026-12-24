@@ -7,6 +7,7 @@ import "./f2.css";
 import "./skin.css";
 import "./f3.css";
 import "./f4.css";
+import "./f5.css";
 
 const display = Archivo({
   subsets: ["latin"],

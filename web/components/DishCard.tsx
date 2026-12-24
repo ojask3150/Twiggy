@@ -13,11 +13,22 @@ interface DishCardProps {
   cuisine?: string | null;
   disabled?: boolean;
   onSendMessage: (text: string) => void;
+  actionLabel?: string;
 }
 
-export function DishCard({ dish, cuisine, disabled = false, onSendMessage }: DishCardProps) {
+export function DishCard({
+  dish,
+  cuisine,
+  disabled = false,
+  onSendMessage,
+  actionLabel = "Add to cart",
+}: DishCardProps) {
   const blocked = Boolean(dish.blocked) || dish.available === false;
   const addMessage = `Add ${dish.name} (${dish.id})`;
+  const isDefaultAction = actionLabel === "Add to cart";
+  const actionAriaLabel = isDefaultAction
+    ? `Add ${dish.name} (${dish.id}) to cart`
+    : `${actionLabel}: ${dish.name} (${dish.id})`;
   const tiltRef = usePointerTilt<HTMLElement>(4);
   const timeLabel =
     dish.prep_minutes != null
@@ -63,10 +74,10 @@ export function DishCard({ dish, cuisine, disabled = false, onSendMessage }: Dis
             className="btn btn-primary btn-small dish-add-btn"
             onClick={() => onSendMessage(addMessage)}
             disabled={disabled}
-            aria-label={`Add ${dish.name} (${dish.id}) to cart`}
+            aria-label={actionAriaLabel}
           >
             <PlusIcon width={16} height={16} />
-            Add to cart
+            {actionLabel}
           </button>
         )}
       </div>

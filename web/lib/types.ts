@@ -250,6 +250,14 @@ export interface RestaurantResult {
   sample_matching_dishes?: DishResult[];
 }
 
+export interface RestaurantSearchResponse {
+  restaurants: RestaurantResult[];
+  total: number;
+  limit?: number;
+  offset?: number;
+  hint?: string | null;
+}
+
 export interface MenuResult {
   restaurant?: RestaurantResult | null;
   dishes: DishResult[];

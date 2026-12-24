@@ -20,7 +20,7 @@ export function TopBar({ profile, cartCount, onCartClick, onNewChat, onExit }: T
   return (
     <header className="topbar">
       <div className="topbar-left">
-        <Brand href={null} />
+        <Brand href="/home" />
         <span className="topbar-note">{tableName}</span>
       </div>
       <div className="topbar-actions">

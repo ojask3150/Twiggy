@@ -31,6 +31,66 @@ export const CITIES: ReadonlyArray<City> = [
   "Pune",
 ];
 
+export const CUISINES = [
+  "Biryani",
+  "Chinese",
+  "Desserts",
+  "Healthy",
+  "North Indian",
+  "Seafood",
+  "South Indian",
+  "Street Food",
+] as const;
+
+export type Cuisine = (typeof CUISINES)[number];
+
+export const CUISINE_EMOJI: Record<Cuisine, string> = {
+  Biryani: "🍛",
+  Chinese: "🥡",
+  Desserts: "🍮",
+  Healthy: "🥗",
+  "North Indian": "🍲",
+  Seafood: "🦐",
+  "South Indian": "🥘",
+  "Street Food": "🥙",
+};
+
+export interface HeroDishChoice {
+  id: string;
+  name: string;
+  cuisine: Cuisine;
+  image: string;
+  tag: string;
+  className: "food-card-main" | "food-card-side" | "food-card-sweet";
+}
+
+export const HERO_DISHES: ReadonlyArray<HeroDishChoice> = [
+  {
+    id: "hero-biryani",
+    name: "Hyderabadi Chicken Biryani",
+    cuisine: "Biryani",
+    image: "/dishes/hyderabadi-chicken-biryani.webp",
+    tag: "Biryani",
+    className: "food-card-main",
+  },
+  {
+    id: "hero-dosa",
+    name: "Masala Dosa",
+    cuisine: "South Indian",
+    image: "/dishes/masala-dosa.webp",
+    tag: "Masala dosa",
+    className: "food-card-side",
+  },
+  {
+    id: "hero-jamun",
+    name: "Gulab Jamun",
+    cuisine: "Desserts",
+    image: "/dishes/gulab-jamun.webp",
+    tag: "Gulab jamun",
+    className: "food-card-sweet",
+  },
+];
+
 export const MAX_MESSAGE_CHARS = 2000;
 
 export const SUGGESTIONS: ReadonlyArray<string> = [

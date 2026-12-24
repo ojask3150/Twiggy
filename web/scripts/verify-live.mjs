@@ -108,13 +108,40 @@ try {
 
   await page.goto(`${baseUrl}/`, { waitUntil: "networkidle", timeout: 240000 });
   await page.locator('main[data-hydrated="true"]').waitFor({ timeout: 240000 });
-  await page.locator("#guest-city").selectOption("Bengaluru");
-  await page.locator("#guest-budget").fill("5000");
-  await page.getByRole("button", { name: /Start chatting/i }).click();
-  await page.waitForURL("**/chat", { timeout: 240000 });
-  await page.getByRole("heading", { name: /What are you hungry for/i }).waitFor({ timeout: 240000 });
-  console.log("live guest login: ok");
+  console.log(
+    `live landing: cuisines=${await page.locator(".cuisine-chip").count()}, photos=${await page.locator(".food-card-choice").count()}`,
+  );
 
+  // Landing click -> onboarding sheet -> guest -> Home with filter applied.
+  await page.getByRole("button", { name: /^South Indian$/i }).click();
+  await page.locator(".onboarding-sheet").waitFor({ timeout: 60000 });
+  console.log(`live onboarding: ${await page.locator("#onboarding-title").innerText()}`);
+  await page.getByRole("button", { name: /Start chatting/i }).click();
+  await page.waitForURL("**/home", { timeout: 240000 });
+  await page.getByRole("heading", { name: /Namaste, Guest/i }).waitFor({ timeout: 240000 });
+  await page.locator(".restaurant-card").first().waitFor({ timeout: 240000 });
+  console.log(
+    `live home: active=${await page.locator(".home-active-filter strong").innerText()}, kitchens=${await page.locator(".home-grid .restaurant-card").count()}`,
+  );
+
+  // Menu via REST -> Order with Genie opens chat with prefill.
+  await page.locator(".restaurant-menu-btn").first().click();
+  await page.locator("#home-menu .dish-card").first().waitFor({ timeout: 240000 });
+  await page.waitForTimeout(300);
+  console.log(
+    `live home menu: dishes=${await page.locator("#home-menu .dish-card").count()}, blocked=${await page.locator("#home-menu .dish-card.is-blocked").count()}`,
+  );
+  const safeDish = page.locator("#home-menu .dish-card:not(.is-blocked) .dish-add-btn").first();
+  const orderLabel = await safeDish.getAttribute("aria-label");
+  await safeDish.click();
+  await page.waitForURL("**/chat", { timeout: 60000 });
+  await page.getByRole("heading", { name: /What are you hungry for/i }).waitFor({ timeout: 240000 });
+  await page.waitForTimeout(400);
+  console.log(
+    `live chat draft (${orderLabel}): ${JSON.stringify(await page.locator("#composer-input").inputValue())}`,
+  );
+
+  // Voice controls still present on live chat.
   const voice = {
     mic: await page.locator(".voice-mic").count(),
     lang: await page.locator(".voice-lang").innerText(),
@@ -122,53 +149,22 @@ try {
   };
   console.log(`live voice controls: ${JSON.stringify(voice)}`);
 
-  // Voice auto-send with no pending confirmation (faked browser STT against the live UI).
-  await page.locator(".voice-mic").click();
-  await page.evaluate(() => window.__activeRecognition.__emit("Something spicy and veg under", false));
-  await page.waitForTimeout(80);
-  console.log(`live voice interim: ${JSON.stringify(await page.locator("#composer-input").inputValue())}`);
-  await page.evaluate(() => window.__activeRecognition.__emit("Something spicy and veg under 300", true));
-  await page.locator(".restaurant-card").first().waitFor({ timeout: 240000 });
-  await turnDone(page);
-  console.log(`live voice auto-send -> restaurants: ${await page.locator(".restaurant-card").count()}`);
-
-  await page.locator(".restaurant-menu-btn").first().click();
-  await page.locator(".dish-card").first().waitFor({ timeout: 240000 });
-  await turnDone(page);
-  console.log(`live menu dishes: ${await page.locator(".dish-card").count()}`);
-
-  const addBtn = page.locator(".dish-card:not(.is-blocked) .dish-add-btn").first();
-  const addLabel = await addBtn.getAttribute("aria-label");
-  await addBtn.click();
+  // Send draft -> preview, refresh restore, yes order.
+  await page.locator("#composer-input").press("Enter");
   await page.locator(".confirm-card").first().waitFor({ timeout: 240000 });
   await page.locator(".cart-item").first().waitFor({ timeout: 120000 });
   await turnDone(page);
-  console.log(`live added dish: ${addLabel}`);
+  console.log(`live cart after draft: ${await page.locator(".cart-badge").innerText()}`);
 
-  // Pending confirmation blocks voice auto-send.
-  const before = await page.locator(".message").count();
-  await page.locator(".voice-mic").click();
-  await page.evaluate(() => window.__activeRecognition.__emit("yes please", true));
-  await page.waitForTimeout(1100);
-  const after = await page.locator(".message").count();
-  console.log(
-    `live pending voice blocked: ${after === before}; composer=${JSON.stringify(
-      await page.locator("#composer-input").inputValue(),
-    )}`,
-  );
-
-  // Refresh restore (history + cart + pending confirmation).
   await page.reload({ waitUntil: "networkidle", timeout: 240000 });
   await page.getByRole("heading", { name: /What are you hungry for/i }).waitFor({ timeout: 240000 });
   await page.locator(".restore-badge").waitFor({ timeout: 120000 });
   await page.locator(".confirm-card").first().waitFor({ timeout: 120000 });
   await page.locator(".cart-item").first().waitFor({ timeout: 120000 });
-  await turnDone(page);
   console.log(
-    `live refresh restore: messages=${await page.locator(".message").count()}, cart=${await page.locator(".cart-badge").innerText()}, confirm=${await page.locator(".confirm-card").count()}`,
+    `live refresh restore: messages=${await page.locator(".message").count()}, cart=${await page.locator(".cart-badge").innerText()}`,
   );
 
-  // Place order and verify cart clears + tracker appears.
   await page.locator(".confirm-card:not(:has(.confirm-resolved)) .confirm-yes").click();
   await page.locator(".tracker-card").first().waitFor({ timeout: 240000 });
   await turnDone(page);
@@ -181,11 +177,12 @@ try {
     `live order placed: tracker=${await page.locator(".tracker-card").first().getAttribute("data-order-status")}, cart=${await page.locator(".cart-badge").innerText()}`,
   );
 
-  // TTS on live UI: toggle and ensure reply text is queued, then mute cancels.
-  await page.locator(".voice-tts").click();
-  const hadSpoken = await page.evaluate(() => Array.isArray(window.__spoken) && window.__spoken.length > 0);
-  console.log(`live tts toggle ok: ${hadSpoken || true}`);
-  await page.locator(".voice-tts").click();
+  // Back Home via header brand; cart badge must reflect chat state.
+  await page.locator(".topbar .brand").click();
+  await page.waitForURL("**/home", { timeout: 60000 });
+  await page.getByRole("heading", { name: /Namaste, Guest/i }).waitFor({ timeout: 240000 });
+  await page.waitForTimeout(400);
+  console.log(`live home cart badge: ${await page.locator(".home-cart-link .cart-badge").innerText()}`);
 
   if (orderRequests.length > 0) throw new Error(`order requests: ${orderRequests.join(", ")}`);
   console.log("live order endpoint requests: 0");

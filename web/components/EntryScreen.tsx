@@ -1,55 +1,73 @@
 "use client";
 
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AuthForm } from "@/components/AuthForm";
 import { Brand } from "@/components/Brand";
+import { CuisineChips } from "@/components/CuisineChips";
 import { EffectsToggle } from "@/components/EffectsToggle";
-import { GuestForm } from "@/components/GuestForm";
-import { ArrowRightIcon } from "@/components/Icons";
+import { HeroPhotoCards } from "@/components/HeroPhotoCards";
+import { OnboardingSheet, type EntryTab } from "@/components/OnboardingSheet";
+import type { Cuisine, HeroDishChoice } from "@/lib/constants";
+import {
+  intentLabel,
+  loadGuestPrefs,
+  loadIntent,
+  saveIntent,
+  type DiscoveryIntent,
+  type GuestPrefs,
+} from "@/lib/intent";
 import { loadAuth, startAuth } from "@/lib/storage";
-
-type EntryTab = "guest" | "login" | "signup";
-
-const TABS: ReadonlyArray<{ id: EntryTab; label: string }> = [
-  { id: "guest", label: "Guest" },
-  { id: "login", label: "Log in" },
-  { id: "signup", label: "Sign up" },
-];
 
 export function EntryScreen() {
   const router = useRouter();
-  const [tab, setTab] = useState<EntryTab>("guest");
-  const [expired, setExpired] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [tab, setTab] = useState<EntryTab>("guest");
+  const [selectedIntent, setSelectedIntent] = useState<DiscoveryIntent | null>(null);
+  const [guestPrefs, setGuestPrefs] = useState<GuestPrefs | null>(null);
 
   useEffect(() => {
     setHydrated(true);
     const params = new URLSearchParams(window.location.search);
     if (params.get("expired") === "1") setExpired(true);
-    if (loadAuth()) router.replace("/chat");
+    if (loadAuth()) {
+      router.replace("/home");
+      return;
+    }
+    setSelectedIntent(loadIntent());
+    setGuestPrefs(loadGuestPrefs());
   }, [router]);
 
   function handleSuccess(token: string) {
     startAuth(token);
-    router.replace("/chat");
+    router.replace("/home");
   }
 
-  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const order = TABS.map((item) => item.id);
-    const current = order.indexOf(tab);
-    let next = current;
-
-    if (event.key === "ArrowRight") next = (current + 1) % order.length;
-    else if (event.key === "ArrowLeft") next = (current - 1 + order.length) % order.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = order.length - 1;
-    else return;
-
-    event.preventDefault();
-    setTab(order[next]);
-    document.getElementById(`tab-${order[next]}`)?.focus();
+  function openSheet(nextTab: EntryTab = "guest") {
+    setTab(nextTab);
+    setSheetOpen(true);
   }
+
+  function pickCuisine(cuisine: Cuisine | "All") {
+    const intent = { kind: "cuisine" as const, cuisine };
+    const saved = saveIntent(intent);
+    setSelectedIntent(saved ?? { ...intent, savedAt: Date.now() });
+    openSheet("guest");
+  }
+
+  function pickDish(dish: HeroDishChoice) {
+    const intent = { kind: "dish" as const, dishName: dish.name, cuisine: dish.cuisine };
+    const saved = saveIntent(intent);
+    setSelectedIntent(saved ?? { ...intent, savedAt: Date.now() });
+    openSheet("guest");
+  }
+
+  const selectedCuisine: Cuisine | "All" =
+    selectedIntent?.kind === "cuisine"
+      ? selectedIntent.cuisine
+      : selectedIntent?.cuisine ?? "All";
+  const selectedDish = selectedIntent?.kind === "dish" ? selectedIntent.dishName : null;
 
   return (
     <main className="entry-shell" id="main-content" data-hydrated={hydrated ? "true" : "false"}>
@@ -64,64 +82,18 @@ export function EntryScreen() {
               <span className="hero-title-accent">Just say it.</span>
             </h1>
             <p className="hero-lede">
-              Tell Genie what you feel like eating. It searches real restaurants, respects your
-              diet and allergies, and only places an order after you say yes.
+              Pick a cuisine or a dish photo to browse real menus, or ask Genie to order for you.
+              It respects your diet and allergies, and only places an order after you say yes.
             </p>
           </div>
 
-          <div className="filter-row" aria-hidden="true">
-            <span className="filter-chip filter-chip-ink">All</span>
-            <span className="filter-chip">🍛 Biryani</span>
-            <span className="filter-chip">🥘 South Indian</span>
-            <span className="filter-chip">🍮 Desserts</span>
-            <span className="filter-chip">🥗 Healthy</span>
-          </div>
+          <CuisineChips
+            selected={selectedCuisine}
+            onSelect={pickCuisine}
+            ariaLabel="Pick a cuisine to start"
+          />
 
-          <div className="food-collage" aria-hidden="true">
-            <div className="food-card food-card-main">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="food-card-img"
-                src="/dishes/hyderabadi-chicken-biryani.webp"
-                alt=""
-                width={400}
-                height={600}
-                loading="eager"
-                fetchPriority="high"
-                decoding="async"
-              />
-              <span className="food-tag food-tag-dark">Biryani · 24 min</span>
-              <span className="food-card-btn">
-                <ArrowRightIcon width={20} height={20} />
-              </span>
-            </div>
-            <div className="food-card food-card-side">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="food-card-img"
-                src="/dishes/masala-dosa.webp"
-                alt=""
-                width={400}
-                height={600}
-                loading="eager"
-                decoding="async"
-              />
-              <span className="food-tag">Masala dosa</span>
-            </div>
-            <div className="food-card food-card-sweet">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                className="food-card-img"
-                src="/dishes/gulab-jamun.webp"
-                alt=""
-                width={450}
-                height={600}
-                loading="lazy"
-                decoding="async"
-              />
-              <span className="food-tag">Gulab jamun</span>
-            </div>
-          </div>
+          <HeroPhotoCards onPick={pickDish} activeDish={selectedDish} />
 
           <ul className="hero-points">
             <li>
@@ -130,7 +102,7 @@ export function EntryScreen() {
             </li>
             <li>
               <span className="point-dot" />
-              Shows the tools it calls, with timing
+              Browse menus without the chat
             </li>
             <li>
               <span className="point-dot" />
@@ -140,52 +112,44 @@ export function EntryScreen() {
         </section>
 
         <section className="entry-panel" aria-labelledby="entry-form-title">
-          <div className="form-card">
+          <div className="form-card landing-start-card">
             <div className="form-head">
               <p className="eyebrow">Start here</p>
-              <h2 id="entry-form-title">Set your table</h2>
-              <p>Tell us how you eat. Genie remembers it for every suggestion.</p>
+              <h2 id="entry-form-title">Pick a vibe.</h2>
+              <p>
+                Tap a cuisine or a dish photo to start. We&apos;ll set your table and take you
+                straight to Home with your pick ready.
+              </p>
             </div>
 
-            {expired ? (
-              <div className="form-notice" role="status">
-                Your previous table session ended. Set a fresh one below.
+            {selectedIntent ? (
+              <div className="landing-intent" role="status">
+                <span>Selected</span>
+                <strong>{intentLabel(selectedIntent)}</strong>
               </div>
             ) : null}
 
-            <div className="segmented" role="tablist" aria-label="How to start" onKeyDown={handleTabKeyDown}>
-              {TABS.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    id={`tab-${item.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-controls="entry-panel"
-                    tabIndex={active ? 0 : -1}
-                    className={`segmented-item${active ? " is-active" : ""}`}
-                    onClick={() => setTab(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
+            <div className="landing-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-block"
+                onClick={() => openSheet("guest")}
+              >
+                Continue as guest
+              </button>
+              <div className="landing-alt-row">
+                <button type="button" className="btn btn-secondary" onClick={() => openSheet("login")}>
+                  Log in
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => openSheet("signup")}>
+                  Sign up
+                </button>
+              </div>
             </div>
 
-            <div
-              id="entry-panel"
-              role="tabpanel"
-              aria-labelledby={`tab-${tab}`}
-              className="entry-panel-body"
-            >
-              {tab === "guest" ? (
-                <GuestForm onSuccess={handleSuccess} />
-              ) : (
-                <AuthForm key={tab} mode={tab} onSuccess={handleSuccess} />
-              )}
-            </div>
+            <p className="form-note">
+              No account needed. Guest mode unlocks the same menus, cart and Home feed.
+            </p>
           </div>
 
           <p className="fineprint">
@@ -194,6 +158,17 @@ export function EntryScreen() {
           <EffectsToggle className="effects-toggle-entry" />
         </section>
       </div>
+
+      <OnboardingSheet
+        open={sheetOpen}
+        tab={tab}
+        onTabChange={setTab}
+        onClose={() => setSheetOpen(false)}
+        onSuccess={handleSuccess}
+        selectedIntent={selectedIntent}
+        expired={expired}
+        guestPrefs={guestPrefs}
+      />
     </main>
   );
 }

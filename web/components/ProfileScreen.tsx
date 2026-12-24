@@ -220,7 +220,7 @@ export function ProfileScreen() {
     <div className="profile-shell" data-hydrated="true">
       <header className="topbar">
         <div className="topbar-left">
-          <Brand href="/" />
+          <Brand href="/home" />
           <span className="topbar-note">{tableName}</span>
         </div>
         <div className="topbar-actions">
