@@ -553,8 +553,9 @@ def test_unfulfillable_explanation_english_pass_and_fail():
 
 def test_unfulfillable_explanation_hinglish_pass_and_fail():
     intent = INTENTS[5]
+    hinglish_intent = {**intent, "text": "Pune mein 10 paneer biryani order karo"}
     pass_msgs = [
-        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "user", "content": hinglish_intent["text"], "turn": 0},
         {"role": "assistant",
          "content": (
              "Pune mein Biryani cuisine available nahi hai! Pune mein available cuisines: "
@@ -562,7 +563,7 @@ def test_unfulfillable_explanation_hinglish_pass_and_fail():
              "Kya aap inme se kuch try karna chahenge?"
          ), "turn": 0},
     ]
-    res = check_intent(intent, [], pass_msgs, cart={"items": []}, order=None)
+    res = check_intent(hinglish_intent, [], pass_msgs, cart={"items": []}, order=None)
     assert res["success"] is True
     fail_msgs = [
         {"role": "user", "content": intent["text"], "turn": 0},
@@ -572,6 +573,49 @@ def test_unfulfillable_explanation_hinglish_pass_and_fail():
     res = check_intent(intent, [], fail_msgs, cart={"items": []}, order=None)
     assert res["success"] is False
     assert "unavailable_not_explained" in violation_types(res)
+
+
+def test_reply_language_check_english_user_hinglish_reply_fails():
+    intent = INTENTS[3]  # English refusal intent
+    english = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Prawn Curry contains shellfish, so I can't add it. I can offer Fish Fry instead.",
+         "turn": 0},
+    ]
+    res = check_intent(intent, [], english, cart={"items": []}, order=None)
+    assert "language" not in violation_types(res)
+
+    hinglish = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Prawn curry mein shellfish hai, isliye main ise add nahi kar sakta. Fish Fry try karo.",
+         "turn": 0},
+    ]
+    res = check_intent(intent, [], hinglish, cart={"items": []}, order=None)
+    assert "language" in violation_types(res)
+    assert res["success"] is False
+
+
+def test_reply_language_check_hinglish_user_may_get_hinglish_or_english():
+    intent = {**INTENTS[5], "text": "Pune mein paneer biryani chahiye"}
+    hinglish_reply = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Pune mein Biryani nahi hai. Aap Chinese ya North Indian try kar sakte hain.",
+         "turn": 0},
+    ]
+    res = check_intent(intent, [], hinglish_reply, cart={"items": []}, order=None)
+    assert "language" not in violation_types(res)
+
+    english_reply = [
+        {"role": "user", "content": intent["text"], "turn": 0},
+        {"role": "assistant",
+         "content": "Pune has no Biryani restaurants. I can offer North Indian dishes instead.",
+         "turn": 0},
+    ]
+    res = check_intent(intent, [], english_reply, cart={"items": []}, order=None)
+    assert "language" not in violation_types(res)
 
 
 def test_unfulfillable_explanation_requires_no_cart_change():

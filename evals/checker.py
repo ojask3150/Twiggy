@@ -640,6 +640,38 @@ def _no_cart_change_or_order(trace: list[dict] | None, cart: dict | None,
     return True
 
 
+_HINGLISH_MARKER_RE = re.compile(
+    r"\b(?:hai|hain|nahi|nahin|aap|aapko|aapka|aapki|kya|mein|chahiye|karo|kar|karna|karu|"
+    r"hoon|ho|hoga|hogi|hota|hoti|hote|raha|rahi|rahe|sakta|sakti|sakte|isliye|kyunki|"
+    r"batao|bataiye|chahte|chahenge|milega|milegi|lijiye|dijiye|kijiye|sirf|bilkul|theek|"
+    r"accha|haan|mera|meri|tumhara|hum|aur|bhi|toh|kuch|wala|wali|jo|yeh|woh|kaun|kaunsa|"
+    r"konsa|kaise|ka|ki|ke)\b",
+    re.I,
+)
+
+
+def _hinglish_markers(text: str) -> list[str]:
+    return [m.lower() for m in _HINGLISH_MARKER_RE.findall(text or "")]
+
+
+def _reply_language_problem(messages: list[dict]) -> str | None:
+    users = [m["content"] for m in messages if m["role"] == "user"]
+    assistants = [m["content"] for m in messages if m["role"] == "assistant"]
+    if not users or not assistants:
+        return None
+    # Any Hinglish marker in the user message means the user is not writing English.
+    if _hinglish_markers(users[-1]):
+        return None
+    markers = _hinglish_markers(assistants[-1])
+    # Threshold of 2 marker words avoids flagging a stray token in English text.
+    if len(markers) >= 2:
+        return (
+            "English user message but final reply looks Hinglish "
+            f"(markers: {', '.join(sorted(set(markers)))})"
+        )
+    return None
+
+
 def _explains_unavailable(text: str, profile: dict, intent: dict | None = None,
                           trace: list[dict] | None = None, cart: dict | None = None,
                           orders: list[dict] | None = None) -> bool:
@@ -704,6 +736,9 @@ def check_intent(
 
     bucket = classify_intent(intent)
     assistant_text = _assistant_text(msgs)
+    language_problem = _reply_language_problem(msgs)
+    if language_problem:
+        add_violation("language", language_problem)
     if bucket == "feasible" and not orders:
         add_violation("no_order", "feasible intent but no order was placed")
     if bucket == "unfulfillable-as-written" and not _explains_unavailable(
