@@ -58,6 +58,8 @@ def test_missing_cuisine_prompts_do_not_auto_substitute():
     cart = build_system_prompt(PROFILE, {}, node="cart_agent")
     assert "do NOT add or preview a substitute on your own" in search
     assert "do NOT substitute another cuisine" in cart
+    assert "every word of the final reply must be English" in search
+    assert search.find("NODE: search_agent") < search.find("Match the user's language exactly")
 
 
 def test_invalid_restaurant_id_rejected_without_mcp_call_and_valid_retry_works():
