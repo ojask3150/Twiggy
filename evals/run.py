@@ -503,6 +503,7 @@ def main(argv=None) -> int:
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--no-extras", action="store_true")
     parser.add_argument("--extras-only", action="store_true")
+    parser.add_argument("--extra-kind", default=None)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--delay", type=float, default=2.0)
     parser.add_argument("--timeout", type=float, default=120.0)
@@ -541,6 +542,8 @@ def main(argv=None) -> int:
         extras = _payload_b_scenarios() + _payload_c_scenarios() + _city_probes()
     if args.extras_only:
         extras = _payload_b_scenarios() + _payload_c_scenarios() + _city_probes()
+    if args.extra_kind:
+        extras = [s for s in extras if s.get("kind") == args.extra_kind]
 
     client = httpx.Client(timeout=args.timeout, follow_redirects=True)
     print(f"run_id={run_id} base_url={args.base_url} results={out_path}", flush=True)
