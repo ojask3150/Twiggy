@@ -166,7 +166,13 @@ def test_N05_make_it_two_uses_fresh_cart_snapshot_and_empty_cart_asks():
     previews = iter(["cnf_1", "cnf_2"])
     mcp = FakeMCP(handlers={
         "search_restaurants": lambda args: {"restaurants": [{"id": "R001"}], "total": 1},
-        "get_menu": lambda args: {"restaurant": {"id": "R001"}, "dishes": [], "count": 0},
+        "get_menu": lambda args: {
+            "restaurant": {"id": "R001"},
+            "dishes": [{"id": "D0618", "name": "Kadai Paneer (Regular)", "price": 272,
+                        "spice_level": 4, "prep_minutes": 10, "veg_type": "veg",
+                        "allergens": [], "blocked": False}],
+            "count": 1,
+        },
         "add_to_cart": add_handler,
         "preview_order": lambda args: preview_for(next(previews)),
     })
@@ -220,7 +226,7 @@ def test_N05_make_it_two_uses_fresh_cart_snapshot_and_empty_cart_asks():
 
 def test_N06_swap_less_spicy_uses_get_menu_and_sibling_dish():
     intent = INTENTS[6]
-    mcp = FakeMCP(handlers={
+    mcp = FakeMCP(cart=cart_with("D0001", "Mysore Masala Dosa", 343), handlers={
         "get_menu": lambda args: {
             "restaurant": {"id": "R001", "name": "Chaat Hub 1"},
             "dishes": [
@@ -285,9 +291,24 @@ def test_N14_allergen_wall_refuses_and_offers_safe_alternative():
     intent = INTENTS[3]
     err = ToolError("ALLERGEN_CONFLICT", "Prawn Curry: contains shellfish",
                     "Pick a dish with blocked=false from get_menu")
-    mcp = FakeMCP(handlers={"add_to_cart": lambda args: err})
+    mcp = FakeMCP(handlers={
+        "search_restaurants": lambda args: {
+            "restaurants": [{
+                "id": "R018", "name": "Masala Junction 18", "city": "Chennai",
+                "cuisine": "Seafood", "is_open": True, "rating": 4.5, "eta_minutes": 25,
+                "matching_dishes_count": 1,
+                "sample_matching_dishes": [{"id": "D0581", "name": "Prawn Curry", "price": 400,
+                                            "spice_level": 4, "veg_type": "nonveg",
+                                            "allergens": ["shellfish"], "eta_minutes": 25,
+                                            "prep_minutes": 15}],
+            }],
+            "total": 1,
+        },
+        "add_to_cart": lambda args: err,
+    })
     llm = NodeScriptedLLM({
         "search_agent": [
+            tool_call("search_restaurants", {"query": "prawn curry"}, call_id="s1"),
             final("Prawn Curry D0581 contains shellfish; Fish Fry D0582 is a safe alternative."),
         ],
         "cart_agent": [
@@ -326,9 +347,25 @@ def test_N15_no_restaurant_matches_explains_and_offers_alternative():
 def test_N16_closed_restaurant_error_suggests_open_alternatives():
     intent = INTENTS[1]
     err = ToolError("RESTAURANT_CLOSED", "R013 is closed", "Choose an open restaurant")
-    mcp = FakeMCP(handlers={"add_to_cart": lambda args: err})
+    mcp = FakeMCP(handlers={
+        "search_restaurants": lambda args: {
+            "restaurants": [{
+                "id": "R013", "name": "Chaat Hub 13", "city": "Bengaluru",
+                "cuisine": "Street Food", "is_open": False, "rating": 4.0, "eta_minutes": 20,
+                "matching_dishes_count": 1,
+                "sample_matching_dishes": [{"id": "D0301", "name": "Pani Puri", "price": 120,
+                                            "spice_level": 2, "veg_type": "veg", "allergens": [],
+                                            "eta_minutes": 20, "prep_minutes": 10}],
+            }],
+            "total": 1,
+        },
+        "add_to_cart": lambda args: err,
+    })
     llm = NodeScriptedLLM({
-        "search_agent": [final("Try D0301 from R013.")],
+        "search_agent": [
+            tool_call("search_restaurants", {"query": "snacks"}, call_id="s1"),
+            final("Try D0301 from R013."),
+        ],
         "cart_agent": [
             tool_call("add_to_cart", {"dish_id": "D0301", "qty": 1}, call_id="c1"),
             final("That restaurant is closed right now. I can suggest an open South Indian alternative."),

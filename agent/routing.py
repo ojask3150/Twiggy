@@ -69,8 +69,8 @@ VAGUE_RE = re.compile(
 )
 CONCRETE_RE = re.compile(
     r"\b(spicy|light|jain|gluten|dairy|peanut|soy|egg|biryani|dosa|paneer|prawn|chicken|"
-    r"chinese|dessert|under|rs|veg|vegetarian|nonveg|thali|salad|curry|rice|noodles|lunch|"
-    r"dinner|breakfast|recommend)\b|₹|\d{2,4}",
+    r"chinese|dessert|desserts|under|rs|veg|vegetarian|nonveg|thali|salad|curry|rice|noodles|lunch|"
+    r"dinner|breakfast|recommend|cuisine|healthy|seafood|street food|south indian|north indian)\b|₹|\d{2,4}",
     re.I,
 )
 MAKE_TWO_RE = re.compile(r"make it (?:two|2)|make two", re.I)

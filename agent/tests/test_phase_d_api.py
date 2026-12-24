@@ -144,7 +144,13 @@ def make_order_mcp(track_status="PREPARING"):
 
     mcp = FakeMCP(handlers={
         "search_restaurants": lambda args: {"restaurants": [{"id": "R025"}], "total": 1},
-        "get_menu": lambda args: {"restaurant": {"id": "R025"}, "dishes": [], "count": 0},
+        "get_menu": lambda args: {
+            "restaurant": {"id": "R025"},
+            "dishes": [{"id": "D0618", "name": "Kadai Paneer (Regular)", "price": 272,
+                        "spice_level": 4, "prep_minutes": 10, "veg_type": "veg",
+                        "allergens": [], "blocked": False}],
+            "count": 1,
+        },
         "add_to_cart": add_handler,
         "preview_order": preview_handler,
         "place_order": place_handler,

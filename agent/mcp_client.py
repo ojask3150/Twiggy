@@ -143,15 +143,17 @@ class StreamableHTTPMCPClient:
         async def _do():
             async with self._session() as session:
                 result = await session.list_tools()
-                return [_tool_to_openai_schema(t) for t in (result.tools or [])]
+            return [_tool_to_openai_schema(t) for t in (result.tools or [])]
 
         self._tools_cache = await self._with_retry(_do)
         return self._tools_cache
 
     async def call_tool(self, name: str, arguments: dict | None = None) -> dict:
         async def _do():
+            # Keep normalization outside the anyio task group; raising inside
+            # _session() wraps ToolError in an ExceptionGroup.
             async with self._session() as session:
                 result = await session.call_tool(name, arguments or {})
-                return _normalize_call_result(result)
+            return _normalize_call_result(result)
 
         return await self._with_retry(_do)

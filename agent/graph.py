@@ -48,7 +48,93 @@ MALFORMED_MESSAGE = (
     "Please try again."
 )
 DISH_ID_RE = re.compile(r"\bD\d{4}\b")
+REST_ID_RE = re.compile(r"\bR\d{3}\b")
+REST_ID_VALID_RE = re.compile(r"^R\d{3}$")
+DISH_ID_VALID_RE = re.compile(r"^D\d{4}$")
 ORDER_ID_RE = re.compile(r"\bord_[A-Za-z0-9_-]+\b")
+
+
+def _ids_in(text: str, rx: re.Pattern) -> set[str]:
+    return set(rx.findall(text or ""))
+
+
+def _validate_tool_args(name: str, args: dict, node_name: str,
+                        seen_restaurants: set[str], seen_dishes: set[str]):
+    if name == "get_menu" and node_name in ("search_agent", "cart_agent"):
+        rid = args.get("restaurant_id")
+        if not isinstance(rid, str) or not REST_ID_VALID_RE.fullmatch(rid) or rid not in seen_restaurants:
+            return {
+                "code": "VALIDATION_ERROR",
+                "message": f"restaurant_id {rid!r} was not returned by search_restaurants in this turn",
+                "hint": "Call search_restaurants first and pass one of its restaurant ids (R###, e.g. R001).",
+            }
+    if name == "add_to_cart" and node_name == "cart_agent":
+        did = args.get("dish_id")
+        if not isinstance(did, str) or not DISH_ID_VALID_RE.fullmatch(did) or did not in seen_dishes:
+            return {
+                "code": "VALIDATION_ERROR",
+                "message": f"dish_id {did!r} was not shown in this turn's search/get_menu results",
+                "hint": "Use a dish_id (D####) returned by get_menu or search_restaurants.",
+            }
+    return None
+
+
+def _fallback_search_args(args: dict) -> dict | None:
+    args = dict(args or {})
+    if args.get("query"):
+        alt = {k: v for k, v in args.items() if k != "query"}
+        return alt if alt != args else None
+    if args.get("cuisine"):
+        alt = {"cuisine": args["cuisine"]}
+        if args.get("city") is not None:
+            alt["city"] = args["city"]
+        return alt if alt != args else None
+    return None
+
+
+def _filter_menu_result(result: dict, args: dict) -> dict:
+    dishes = list(result.get("dishes") or [])
+    if args.get("max_price") is not None:
+        dishes = [d for d in dishes if d.get("price") is not None and d["price"] <= args["max_price"]]
+    if args.get("spice_max") is not None:
+        dishes = [d for d in dishes
+                  if d.get("spice_level") is not None and d["spice_level"] <= args["spice_max"]]
+    if args.get("veg_only"):
+        dishes = [d for d in dishes if d.get("veg_type") == "veg"]
+    if args.get("query"):
+        qn = str(args["query"]).strip().lower()
+        dishes = [d for d in dishes if qn in str(d.get("name", "")).lower()]
+    out = dict(result)
+    out["dishes"] = dishes
+    out["count"] = len(dishes)
+    return out
+
+
+def _collect_seen_ids(name: str, result, seen_restaurants: set[str], seen_dishes: set[str]) -> None:
+    if not isinstance(result, dict):
+        return
+    if name in ("search_restaurants", "get_menu"):
+        restos = list(result.get("restaurants") or [])
+        if isinstance(result.get("restaurant"), dict):
+            restos.append(result["restaurant"])
+        for r in restos:
+            if not isinstance(r, dict):
+                continue
+            if r.get("id"):
+                seen_restaurants.add(r["id"])
+            for d in r.get("sample_matching_dishes") or []:
+                if isinstance(d, dict) and d.get("id"):
+                    seen_dishes.add(d["id"])
+        for d in result.get("dishes") or []:
+            if isinstance(d, dict) and d.get("id"):
+                seen_dishes.add(d["id"])
+    elif name in ("view_cart", "add_to_cart", "preview_order", "place_order"):
+        r = result.get("restaurant")
+        if isinstance(r, dict) and r.get("id"):
+            seen_restaurants.add(r["id"])
+        for it in result.get("items") or []:
+            if isinstance(it, dict) and it.get("dish_id"):
+                seen_dishes.add(it["dish_id"])
 
 NODE_TOOLS: dict[str, frozenset[str]] = {
     "router": frozenset(),
@@ -93,6 +179,8 @@ class AgentState(TypedDict, total=False):
     last_order_id: str | None
     last_order_status: str | None
     last_tool_calls: list[dict]
+    seen_restaurant_ids: list[str]
+    seen_dish_ids: list[str]
     events: list[dict]
 
 
@@ -325,6 +413,24 @@ class Agent:
         profile = state.get("profile") or {}
         summary = state.get("summary") or ""
         history = state.get("base_history") if "base_history" in state else (state.get("history") or [])
+        user_message = state.get("user_message") or ""
+        seen_restaurants = set(state.get("seen_restaurant_ids") or []) | _ids_in(user_message, REST_ID_RE)
+        seen_dishes = set(state.get("seen_dish_ids") or []) | _ids_in(user_message, DISH_ID_RE)
+        for it in (cart.get("items") if isinstance(cart, dict) else None) or []:
+            if isinstance(it, dict):
+                if it.get("dish_id"):
+                    seen_dishes.add(it["dish_id"])
+                if it.get("restaurant_id"):
+                    seen_restaurants.add(it["restaurant_id"])
+        if isinstance(cart, dict) and isinstance(cart.get("restaurant"), dict) and cart["restaurant"].get("id"):
+            seen_restaurants.add(cart["restaurant"]["id"])
+        menu_cache: dict[str, tuple[dict, bool]] = {}
+
+        def seen_update() -> dict:
+            return {
+                "seen_restaurant_ids": sorted(seen_restaurants),
+                "seen_dish_ids": sorted(seen_dishes),
+            }
 
         system = build_system_prompt(profile, cart, summary, node=node_name)
         if extra_context:
@@ -368,14 +474,14 @@ class Agent:
                     "error_code": _error_code(exc),
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls,
+                    "last_tool_calls": last_tool_calls, **seen_update(),
                 }
             if not isinstance(message, dict):
                 return {
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls,
+                    "last_tool_calls": last_tool_calls, **seen_update(),
                 }
             try:
                 parsed = validate_message(message)
@@ -395,7 +501,7 @@ class Agent:
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls,
+                    "last_tool_calls": last_tool_calls, **seen_update(),
                 }
             if not parsed:
                 final_text = (message.get("content") or "").strip()
@@ -405,7 +511,7 @@ class Agent:
                     "final_text": final_text, "error": None,
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls,
+                    "last_tool_calls": last_tool_calls, **seen_update(),
                 }
             last_tool_calls = _assistant_tool_calls(parsed)
             messages.append({
@@ -415,11 +521,11 @@ class Agent:
             })
             for p in parsed:
                 name, args = p["name"], p["arguments"]
-                self._emit_event("tool_call", {
-                    "call_id": p["id"], "tool": name, "arguments": args or {},
-                    "status": "running",
-                })
                 if name not in allowed:
+                    self._emit_event("tool_call", {
+                        "call_id": p["id"], "tool": name, "arguments": args or {},
+                        "status": "running",
+                    })
                     err = {
                         "code": "TOOL_NOT_ALLOWED",
                         "message": f"{name} is not allowed in {node_name}",
@@ -435,6 +541,39 @@ class Agent:
                         "content": json.dumps({"error": err}),
                     })
                     continue
+                arg_err = _validate_tool_args(name, args or {}, node_name, seen_restaurants, seen_dishes)
+                if arg_err:
+                    self._emit_event("tool_call", {
+                        "call_id": p["id"], "tool": name, "arguments": args or {},
+                        "status": "running",
+                    })
+                    rec.record(name, args, error=arg_err, ok=False, latency_ms=0, call_id=p["id"])
+                    self._emit_event("tool_result", {
+                        "call_id": p["id"], "tool": name, "ok": False, "latency_ms": 0,
+                        "result": None, "error": arg_err,
+                    })
+                    messages.append({
+                        "role": "tool", "tool_call_id": p["id"], "name": name,
+                        "content": json.dumps({"error": arg_err}),
+                    })
+                    continue
+                cached_menu = menu_cache.get((args or {}).get("restaurant_id")) if name == "get_menu" else None
+                if cached_menu is not None:
+                    cached_result, unfiltered = cached_menu
+                    if unfiltered:
+                        cached_result = _filter_menu_result(cached_result, args or {})
+                    compact = compact_tool_result(name, cached_result)
+                    if isinstance(compact, dict):
+                        compact["cached_from_earlier_in_turn"] = True
+                    messages.append({
+                        "role": "tool", "tool_call_id": p["id"], "name": name,
+                        "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
+                    })
+                    continue
+                self._emit_event("tool_call", {
+                    "call_id": p["id"], "tool": name, "arguments": args or {},
+                    "status": "running",
+                })
                 started = time.perf_counter()
                 ok, result, error = True, None, None
                 try:
@@ -464,7 +603,62 @@ class Agent:
                 if ok and name in ("view_cart", "add_to_cart") and isinstance(result, dict) and "items" in result:
                     cart = result
                     self._emit_event("cart_update", {"cart": result})
+                retry_compact = None
+                if ok:
+                    _collect_seen_ids(name, result, seen_restaurants, seen_dishes)
+                    if name == "get_menu":
+                        rid = (args or {}).get("restaurant_id")
+                        if rid:
+                            unfiltered = not any(
+                                (args or {}).get(k) is not None for k in
+                                ("max_price", "spice_max", "veg_only", "query")
+                            )
+                            menu_cache[rid] = (result, unfiltered)
+                    if name == "search_restaurants" and isinstance(result, dict) and result.get("total") == 0:
+                        alt_args = _fallback_search_args(args or {})
+                        if alt_args is not None:
+                            retry_id = f"{p['id']}_retry"
+                            self._emit_event("tool_call", {
+                                "call_id": retry_id, "tool": name, "arguments": alt_args,
+                                "status": "running",
+                            })
+                            r_ok, r_result, r_error = True, None, None
+                            r_started = time.perf_counter()
+                            try:
+                                r_result = await self.mcp.call_tool(name, alt_args)
+                                if not isinstance(r_result, dict):
+                                    r_result = {"value": r_result}
+                            except ToolError as exc:
+                                r_ok, r_error = False, exc.to_dict()
+                            except Exception as exc:
+                                r_ok, r_error = False, {
+                                    "code": "TOOL_ERROR", "message": str(exc) or "tool call failed",
+                                    "hint": None,
+                                }
+                            r_latency = int((time.perf_counter() - r_started) * 1000)
+                            rec.record(
+                                name, alt_args, result=r_result if r_ok else None,
+                                error=None if r_ok else r_error, ok=r_ok,
+                                latency_ms=r_latency, call_id=retry_id,
+                            )
+                            self._emit_event("tool_result", {
+                                "call_id": retry_id, "tool": name, "ok": r_ok,
+                                "latency_ms": r_latency,
+                                "result": r_result if r_ok else None,
+                                "error": None if r_ok else r_error,
+                            })
+                            if r_ok:
+                                _collect_seen_ids(name, r_result, seen_restaurants, seen_dishes)
+                                retry_compact = compact_tool_result(name, r_result)
+                            else:
+                                retry_compact = {"error": r_error}
                 compact = compact_tool_result(name, result if ok else {"error": error})
+                if retry_compact is not None:
+                    compact = {
+                        "attempt": compact,
+                        "retry_after_empty": retry_compact,
+                        "note": "First search returned 0 results; retried once with relaxed arguments.",
+                    }
                 messages.append({
                     "role": "tool", "tool_call_id": p["id"], "name": name,
                     "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
@@ -473,7 +667,7 @@ class Agent:
             "final_text": "I couldn't finish that request. Please try again.",
             "error": "max_steps", "trace": rec.entries, "llm_calls": llm_calls,
             "cart": cart, "mutations": mutations, "executed": executed,
-            "last_tool_calls": last_tool_calls,
+            "last_tool_calls": last_tool_calls, **seen_update(),
         }
 
     # --- router -----------------------------------------------------------
@@ -605,6 +799,8 @@ class Agent:
             "search_summary": res["final_text"],
             "agent_texts": texts,
             "last_tool_calls": res.get("last_tool_calls") or [],
+            "seen_restaurant_ids": res.get("seen_restaurant_ids") or state.get("seen_restaurant_ids") or [],
+            "seen_dish_ids": res.get("seen_dish_ids") or state.get("seen_dish_ids") or [],
         }
 
     def _after_search(self, state: AgentState) -> str:
@@ -640,6 +836,8 @@ class Agent:
             "cart_mutated": mutated,
             "agent_texts": texts,
             "last_tool_calls": res.get("last_tool_calls") or [],
+            "seen_restaurant_ids": res.get("seen_restaurant_ids") or state.get("seen_restaurant_ids") or [],
+            "seen_dish_ids": res.get("seen_dish_ids") or state.get("seen_dish_ids") or [],
         }
         if mutated:
             updates["pending"] = None
@@ -1155,6 +1353,8 @@ class Agent:
                 "last_order_id": vals.get("last_order_id"),
                 "last_order_status": vals.get("last_order_status"),
                 "last_tool_calls": [],
+                "seen_restaurant_ids": [],
+                "seen_dish_ids": [],
             }
             graph_result = await self._graph.ainvoke(initial, config)
 

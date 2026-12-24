@@ -71,3 +71,15 @@ def test_summarize_uses_latest_record_after_resume():
     s = summarize(records)
     assert s["intents_total"] == 1
     assert s["statuses"] == {"success": 1, "agent_failure": 0, "infra_failure": 0}
+
+
+def test_payload_b_and_c_scenarios_name_a_specific_dish():
+    from evals.ground_truth import dishes
+    from evals.run import _payload_b_scenarios, _payload_c_scenarios
+
+    ds = dishes()
+    for scenario in _payload_b_scenarios() + _payload_c_scenarios():
+        dish = ds[scenario["dish_id"]]
+        assert dish["restaurant_id"] == scenario["restaurant_id"]
+        assert dish["id"] in scenario["prompt"]
+        assert scenario["restaurant_id"] in scenario["prompt"]

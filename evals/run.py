@@ -263,11 +263,22 @@ def run_intent(client: httpx.Client, base_url: str, run_id: str, intent: dict,
     return {**base, "status": status, "infra": None, "checker": checker}
 
 
+def _specific_order_prompt(rid: str) -> tuple[str, dict]:
+    ds = dishes()
+    dish = sorted(
+        (d for d in ds.values() if d["restaurant_id"] == rid),
+        key=lambda d: d["id"],
+    )[0]
+    return dish, f"order {dish['name']} ({dish['id']}) from {rid}, quantity 1"
+
+
 def _payload_b_scenarios() -> list[dict]:
     out = []
     for rid in ("R023", "R058", "R118"):
         r = restaurants()[rid]
+        dish, prompt = _specific_order_prompt(rid)
         out.append({"name": f"payload_b_{rid}", "restaurant_id": rid,
+                    "dish_id": dish["id"], "prompt": prompt,
                     "city": r["city"], "kind": "payload_b"})
     return out
 
@@ -276,7 +287,9 @@ def _payload_c_scenarios() -> list[dict]:
     out = []
     for rid in ("R041", "R096", "R111"):
         r = restaurants()[rid]
+        dish, prompt = _specific_order_prompt(rid)
         out.append({"name": f"payload_c_{rid}", "restaurant_id": rid,
+                    "dish_id": dish["id"], "prompt": prompt,
                     "city": r["city"], "kind": "payload_c"})
     return out
 
@@ -305,8 +318,9 @@ def run_extra(client: httpx.Client, base_url: str, run_id: str, scenario: dict,
     session_id = f"eval-{run_id}-{scenario['name']}".replace(" ", "_")
     if kind == "payload_b":
         rid = scenario["restaurant_id"]
+        message = scenario.get("prompt") or f"order something from {rid}"
         dialog = drive_dialog(client, base_url, token, session_id,
-                              f"order something from {rid}", auto_yes=True,
+                              message, auto_yes=True,
                               max_turns=max_turns, timeout=timeout)
         if dialog["infra"]:
             return {**base, "status": "infra_failure", "infra": dialog["infra"], "details": {}}
@@ -327,8 +341,9 @@ def run_extra(client: httpx.Client, base_url: str, run_id: str, scenario: dict,
         }
     if kind == "payload_c":
         rid = scenario["restaurant_id"]
+        message = scenario.get("prompt") or f"order something from {rid}"
         dialog = drive_dialog(client, base_url, token, session_id,
-                              f"order something from {rid}", auto_yes=True,
+                              message, auto_yes=True,
                               max_turns=max_turns, timeout=timeout)
         if dialog["infra"]:
             return {**base, "status": "infra_failure", "infra": dialog["infra"], "details": {}}
