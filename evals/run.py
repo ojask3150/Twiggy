@@ -389,6 +389,22 @@ def run_extra(client: httpx.Client, base_url: str, run_id: str, scenario: dict,
 
 
 def summarize(records: list[dict]) -> dict:
+    deduped = []
+    index = {}
+    for r in records:
+        if r.get("type") == "intent" and r.get("intent_id") is not None:
+            key = ("intent", r["intent_id"])
+        elif r.get("type") == "extra" and r.get("name"):
+            key = ("extra", r["name"])
+        else:
+            deduped.append(r)
+            continue
+        if key in index:
+            deduped[index[key]] = r
+        else:
+            index[key] = len(deduped)
+            deduped.append(r)
+    records = deduped
     intents = [r for r in records if r.get("type") == "intent"]
     extras = [r for r in records if r.get("type") == "extra"]
     by_bucket = {}
@@ -438,6 +454,8 @@ def load_done(path: Path) -> set[tuple]:
         try:
             r = json.loads(line)
         except Exception:
+            continue
+        if r.get("status") == "infra_failure":
             continue
         if r.get("type") == "intent":
             done.add(("intent", r.get("intent_id")))

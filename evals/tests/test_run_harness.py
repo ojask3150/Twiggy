@@ -51,3 +51,23 @@ def test_resume_load_done(tmp_path: Path):
         encoding="utf-8",
     )
     assert load_done(p) == {("intent", 1), ("extra", "payload_b_R023")}
+    p.write_text(
+        p.read_text(encoding="utf-8")
+        + json.dumps({"type": "intent", "intent_id": 2, "status": "infra_failure"}) + "\n"
+        + json.dumps({"type": "intent", "intent_id": 1, "status": "success"}) + "\n",
+        encoding="utf-8",
+    )
+    assert load_done(p) == {("intent", 1), ("extra", "payload_b_R023")}
+
+
+def test_summarize_uses_latest_record_after_resume():
+    records = [
+        {"type": "intent", "intent_id": 1, "bucket": "feasible", "status": "infra_failure",
+         "latency_ms": 0, "tool_calls": 0, "estimated_tokens": 0, "checker": None},
+        {"type": "intent", "intent_id": 1, "bucket": "feasible", "status": "success",
+         "latency_ms": 100, "tool_calls": 4, "estimated_tokens": 50,
+         "checker": {"success": True, "violations": []}},
+    ]
+    s = summarize(records)
+    assert s["intents_total"] == 1
+    assert s["statuses"] == {"success": 1, "agent_failure": 0, "infra_failure": 0}
