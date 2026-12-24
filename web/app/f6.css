@@ -950,8 +950,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   margin-left: auto;
   border: 1.5px solid var(--ink);
   border-radius: 50%;
