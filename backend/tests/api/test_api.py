@@ -106,6 +106,23 @@ def test_s01_s02_s03_s04_s05_s08_search(client):
     assert r["restaurants"] == [] and r["total"] >= 0
 
 
+def test_empty_cuisine_hint_explains_profile_exclusion(client):
+    tok = make_token(client, diet="veg", allergens=["soy"], city="Mumbai")
+    h = {"Authorization": f"Bearer {tok}"}
+    r = client.get("/api/restaurants", params={"cuisine": "Chinese"}, headers=h).json()
+    assert r["total"] == 0
+    hint = r["hint"]
+    assert "Mumbai has 1 Chinese restaurant" in hint
+    assert "every Chinese dish contains soy" in hint
+    assert "Cuisines available in Mumbai" in hint
+
+    tok2 = make_token(client, diet="nonveg", allergens=["egg"], city="Chennai")
+    h2 = {"Authorization": f"Bearer {tok2}"}
+    r2 = client.get("/api/restaurants", params={"query": "egg fried rice"}, headers=h2).json()
+    assert r2["total"] == 0
+    assert "egg fried rice" in r2["hint"] and "egg" in r2["hint"]
+
+
 def test_s11_s12_s13_menu(client):
     tok = make_token(client, diet="jain", allergens=[], city="Pune")
     h = {"Authorization": f"Bearer {tok}"}

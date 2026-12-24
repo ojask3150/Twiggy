@@ -99,12 +99,120 @@ def search_restaurants(db: Session, user, *, cuisine=None, veg=None, max_price=N
     page = results[offset:offset + limit]
     resp = {"restaurants": page, "total": total, "limit": limit, "offset": offset}
     if not results:
-        city_cuisines = sorted({x.cuisine for x in db.query(Restaurant).filter(Restaurant.city == target_city).all()})
-        if cuisine and normalize_cuisine(cuisine) not in city_cuisines:
-            resp["hint"] = f"{target_city} has no {normalize_cuisine(cuisine)} restaurants. Cuisines available in {target_city}: {', '.join(city_cuisines)}. Try one of these or change city."
+        city_restos = db.query(Restaurant).filter(Restaurant.city == target_city).all()
+        city_cuisines = sorted({x.cuisine for x in city_restos})
+        req_cuisine = normalize_cuisine(cuisine) if cuisine else None
+        if req_cuisine and req_cuisine not in city_cuisines:
+            resp["hint"] = f"{target_city} has no {req_cuisine} restaurants. Cuisines available in {target_city}: {', '.join(city_cuisines)}. Try one of these or change city."
+        elif req_cuisine:
+            same = [x for x in city_restos if x.cuisine == req_cuisine]
+            why = _empty_reason(db, user, same, ulat, ulng, target_city, req_cuisine,
+                                veg=veg, max_price=max_price, max_eta=max_eta, query=query,
+                                open_now=open_now, min_rating=min_rating)
+            resp["hint"] = (
+                f"{target_city} has {len(same)} {req_cuisine} restaurant"
+                f"{'s' if len(same) != 1 else ''}, but none has dishes matching your profile/filters: "
+                f"{why}. Cuisines available in {target_city}: {', '.join(city_cuisines)}."
+            )
+        elif query:
+            qn = query.strip().lower()
+            matched = []
+            for x in city_restos:
+                x_km = haversine_km(ulat, ulng, x.lat, x.lng)
+                for d in db.query(Dish).filter(Dish.restaurant_id == x.id, Dish.available == True).all():  # noqa: E712
+                    if qn in d.name.lower():
+                        matched.append((d, x, x_km))
+            if matched:
+                why = _dish_profile_reason(user, [d for d, _, _ in matched], f"'{query.strip()}'")
+                if why:
+                    resp["hint"] = (
+                        f"{target_city} has {len(matched)} dish{'es' if len(matched) != 1 else ''} "
+                        f"matching '{query.strip()}', but none is safe for your profile: {why}. "
+                        f"Cuisines available in {target_city}: {', '.join(city_cuisines)}."
+                    )
+                else:
+                    resp["hint"] = "No restaurants match all filters. Try relaxing price, rating, ETA or cuisine filters."
+            else:
+                resp["hint"] = "No restaurants match all filters. Try relaxing price, rating, ETA or cuisine filters."
         else:
             resp["hint"] = "No restaurants match all filters. Try relaxing price, rating, ETA or cuisine filters."
     return resp
+
+
+def _dish_profile_reason(user, dish_list: list[Dish], subject: str) -> str | None:
+    """Return a short profile-conflict reason when every dish is blocked by diet/allergens."""
+    if not dish_list:
+        return None
+    conflicts = [check_dish(user.diet, user.allergens or [], d) for d in dish_list]
+    if any(c is None for c in conflicts):
+        return None
+    codes = {c[0] for c in conflicts if c}
+    if codes == {"ALLERGEN_CONFLICT"}:
+        hits = set(user.allergens or [])
+        common = set(hits)
+        for d in dish_list:
+            common &= set(d.allergens or [])
+        use = common or set()
+        if not use:
+            for c in conflicts:
+                if c and c[1].startswith("contains "):
+                    use.add(c[1][len("contains "):])
+        allergens = ", ".join(sorted(use)) or "an allergen"
+        return f"every {subject} contains {allergens}"
+    if codes == {"DIET_CONFLICT"}:
+        return f"no {subject} matches your {user.diet} diet"
+    return f"every {subject} conflicts with your diet or allergens"
+
+
+def _empty_reason(db, user, restos: list[Restaurant], ulat: float, ulng: float, city: str,
+                  label: str, *, veg=None, max_price=None, max_eta=None, query=None,
+                  open_now=None, min_rating=None) -> str:
+    active = list(restos)
+    if open_now is not None:
+        active = [r for r in active if bool(r.is_open) == bool(open_now)]
+        if not active:
+            return "none is open now" if open_now else "all are marked open (open_now=false)"
+    if min_rating is not None:
+        active = [r for r in active if r.rating >= min_rating]
+        if not active:
+            return f"none has rating >= {min_rating}"
+    all_dishes: list[Dish] = []
+    filter_reasons: set[str] = set()
+    profile_safe_exists = False
+    for r in active:
+        dishes = db.query(Dish).filter(Dish.restaurant_id == r.id, Dish.available == True).all()  # noqa: E712
+        all_dishes.extend(dishes)
+        if not dishes:
+            continue
+        km = haversine_km(ulat, ulng, r.lat, r.lng)
+        profile_safe = [d for d in dishes if check_dish(user.diet, user.allergens or [], d) is None]
+        if profile_safe:
+            profile_safe_exists = True
+            filtered = profile_safe
+            if veg:
+                filtered = [d for d in filtered if d.veg_type == "veg"]
+            if max_price is not None:
+                filtered = [d for d in filtered if d.price <= max_price]
+            if max_eta is not None:
+                filtered = [d for d in filtered if eta_minutes(d.prep_minutes, km) <= max_eta]
+            if query:
+                qn = query.strip().lower()
+                filtered = [d for d in filtered
+                            if qn in d.name.lower() or qn in r.cuisine.lower() or qn in r.name.lower()]
+            if not filtered:
+                if veg:
+                    filter_reasons.add("veg only")
+                if max_price is not None:
+                    filter_reasons.add(f"max_price {max_price}")
+                if max_eta is not None:
+                    filter_reasons.add(f"max_eta {max_eta}")
+                if query:
+                    filter_reasons.add(f"query '{query.strip()}'")
+    if all_dishes and not profile_safe_exists:
+        return _dish_profile_reason(user, all_dishes, f"{label} dish") or "no dish is safe for your profile"
+    if filter_reasons:
+        return "filters exclude all safe dishes (" + ", ".join(sorted(filter_reasons)) + ")"
+    return "no dishes match your profile/filters"
 
 
 def get_menu(db: Session, user, restaurant_id: str, *, max_price=None, spice_max=None, veg_only=None,
