@@ -284,6 +284,9 @@ export function HomeScreen() {
               {cartCount}
             </span>
           </Link>
+          <Link href="/how-it-works" className="btn btn-secondary btn-compact">
+            How it works
+          </Link>
           <Link href="/profile" className="btn btn-secondary btn-compact profile-top-link">
             Profile
           </Link>

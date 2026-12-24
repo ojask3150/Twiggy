@@ -13,6 +13,7 @@ interface MessageListProps {
   messages: ChatMessage[];
   isStreaming: boolean;
   slow: boolean;
+  city?: string | null;
   onSuggestion: (text: string) => void;
   onRetry: () => void;
   onSendMessage: (text: string) => void;
@@ -23,6 +24,7 @@ export function MessageList({
   messages,
   isStreaming,
   slow,
+  city = null,
   onSuggestion,
   onRetry,
   onSendMessage,
@@ -146,6 +148,7 @@ export function MessageList({
                   order={message.order}
                   disabled={isStreaming}
                   onTrack={onSendMessage}
+                  city={city}
                 />
               ) : null}
 

@@ -3,16 +3,29 @@
 import Link from "next/link";
 import { CartPanel } from "@/components/CartPanel";
 import { EffectsToggle } from "@/components/EffectsToggle";
+import { GenieGraph } from "@/components/GenieGraph";
+import { SafetyLog } from "@/components/SafetyLog";
 import { allergenLabel, dietLabel } from "@/lib/constants";
 import { formatInr } from "@/lib/format";
+import type { GraphNodeId } from "@/lib/graph";
+import type { SafetyLogEntry } from "@/lib/safety";
 import type { Cart, Profile } from "@/lib/types";
 
 interface SidePanelProps {
   profile: Profile;
   cart: Cart | null;
+  safetyLog?: SafetyLogEntry[];
+  liveNode?: GraphNodeId | null;
+  liveVisited?: GraphNodeId[];
 }
 
-export function SidePanel({ profile, cart }: SidePanelProps) {
+export function SidePanel({
+  profile,
+  cart,
+  safetyLog = [],
+  liveNode = null,
+  liveVisited = [],
+}: SidePanelProps) {
   const allergens = profile.allergens ?? [];
   const tableName = profile.name?.trim() || "Guest";
 
@@ -64,6 +77,21 @@ export function SidePanel({ profile, cart }: SidePanelProps) {
         </Link>
         <EffectsToggle className="effects-toggle-side" />
       </section>
+
+      <section className="side-card mini-graph-card" aria-labelledby="mini-graph-title">
+        <div className="mini-graph-head">
+          <div>
+            <p className="eyebrow">Live graph</p>
+            <h2 id="mini-graph-title">Genie&apos;s path</h2>
+          </div>
+          <Link href="/how-it-works" className="mini-graph-link">
+            Full map →
+          </Link>
+        </div>
+        <GenieGraph compact activeNode={liveNode} visitedNodes={liveVisited} />
+      </section>
+
+      <SafetyLog entries={safetyLog} />
 
       <section className="side-card" aria-labelledby="steps-title">
         <p className="eyebrow">How it works</p>

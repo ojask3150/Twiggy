@@ -6,7 +6,9 @@ import { Brand } from "@/components/Brand";
 import { CuisineChips } from "@/components/CuisineChips";
 import { EffectsToggle } from "@/components/EffectsToggle";
 import { HeroPhotoCards } from "@/components/HeroPhotoCards";
+import { DemoVideo } from "@/components/DemoVideo";
 import { OnboardingSheet, type EntryTab } from "@/components/OnboardingSheet";
+import Link from "next/link";
 import type { Cuisine, HeroDishChoice } from "@/lib/constants";
 import {
   intentLabel,
@@ -155,6 +157,9 @@ export function EntryScreen() {
           <p className="fineprint">
             Genie only orders after you confirm. No surprise checkout, ever.
           </p>
+          <Link href="/how-it-works" className="btn btn-secondary btn-compact landing-how-link">
+            How Genie works →
+          </Link>
           <EffectsToggle className="effects-toggle-entry" />
         </section>
       </div>
@@ -169,6 +174,8 @@ export function EntryScreen() {
         expired={expired}
         guestPrefs={guestPrefs}
       />
+
+      <DemoVideo className="demo-section-landing" />
     </main>
   );
 }

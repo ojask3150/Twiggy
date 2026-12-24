@@ -1,0 +1,107 @@
+{
+  "id": "allergen-block",
+  "title": "Allergen block",
+  "description": "A shellfish-allergic user tries to add Prawn Curry; the server guardrail blocks it.",
+  "profile": {
+    "diet": "nonveg",
+    "allergens": [
+      "shellfish"
+    ],
+    "city": "Chennai"
+  },
+  "turns": [
+    {
+      "userMessage": "Add Prawn Curry (Regular) (D0357)",
+      "events": [
+        {
+          "type": "tool_call",
+          "call_id": "call_view_cart_0",
+          "tool": "view_cart",
+          "arguments": {},
+          "status": "running",
+          "seq": 1,
+          "ts": "2026-12-24T10:05:14.275Z"
+        },
+        {
+          "type": "tool_result",
+          "call_id": "call_view_cart_0",
+          "tool": "view_cart",
+          "ok": true,
+          "latency_ms": 5810,
+          "result": {
+            "items": [],
+            "total": 0,
+            "restaurant": null,
+            "violations": [],
+            "empty": true,
+            "over_budget": false,
+            "budget": null,
+            "price_changed": false,
+            "address": "Chennai default address"
+          },
+          "error": null,
+          "seq": 2,
+          "ts": "2026-12-24T10:05:20.085Z"
+        },
+        {
+          "type": "cart_update",
+          "cart": {
+            "items": [],
+            "total": 0,
+            "restaurant": null,
+            "violations": [],
+            "empty": true,
+            "over_budget": false,
+            "budget": null,
+            "price_changed": false,
+            "address": "Chennai default address"
+          },
+          "seq": 3,
+          "ts": "2026-12-24T10:05:20.085Z"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "call_6063984455029241109",
+          "tool": "add_to_cart",
+          "arguments": {
+            "qty": 1,
+            "dish_id": "D0357"
+          },
+          "status": "running",
+          "seq": 4,
+          "ts": "2026-12-24T10:05:28.877Z"
+        },
+        {
+          "type": "tool_result",
+          "call_id": "call_6063984455029241109",
+          "tool": "add_to_cart",
+          "ok": false,
+          "latency_ms": 4600,
+          "result": null,
+          "error": {
+            "code": "ALLERGEN_CONFLICT",
+            "message": "Prawn Curry (Regular): contains shellfish",
+            "hint": "Choose a dish marked not blocked in get_menu"
+          },
+          "seq": 5,
+          "ts": "2026-12-24T10:05:33.478Z"
+        },
+        {
+          "type": "token",
+          "message_id": "msg_0",
+          "delta": "I couldn't add Prawn Curry (Regular) to your cart because it contains shellfish, which is listed in your profile allergens. Please choose another dish!",
+          "seq": 6,
+          "ts": "2026-12-24T10:05:36.493Z"
+        },
+        {
+          "type": "token",
+          "message_id": "msg_0",
+          "delta": "",
+          "done": true,
+          "seq": 7,
+          "ts": "2026-12-24T10:05:36.493Z"
+        }
+      ]
+    }
+  ]
+}

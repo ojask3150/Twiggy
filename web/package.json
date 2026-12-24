@@ -13,7 +13,8 @@
     "shoot": "node scripts/shoot.mjs",
     "shoot:f3": "node scripts/shoot-f3.mjs",
     "shoot:f4": "node scripts/shoot-f4.mjs",
-    "shoot:f5": "node scripts/shoot-f5.mjs"
+    "shoot:f5": "node scripts/shoot-f5.mjs",
+    "shoot:f6": "node scripts/shoot-f6.mjs"
   },
   "dependencies": {
     "next": "16.5.3",

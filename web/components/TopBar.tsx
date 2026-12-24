@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Brand } from "@/components/Brand";
 import { EffectsToggle } from "@/components/EffectsToggle";
-import { CartIcon, RefreshIcon, UserIcon } from "@/components/Icons";
+import { CartIcon, HelpIcon, RefreshIcon, UserIcon } from "@/components/Icons";
 import type { Profile } from "@/lib/types";
 
 interface TopBarProps {
@@ -36,6 +36,15 @@ export function TopBar({ profile, cartCount, onCartClick, onNewChat, onExit }: T
             {cartCount}
           </span>
         </button>
+        <Link
+          href="/how-it-works"
+          className="btn btn-secondary btn-compact"
+          title="How Genie works"
+          aria-label="How Genie works"
+        >
+          <HelpIcon width={18} height={18} />
+          <span className="btn-label">How</span>
+        </Link>
         <Link
           href="/profile"
           className="btn btn-secondary btn-compact profile-top-link"

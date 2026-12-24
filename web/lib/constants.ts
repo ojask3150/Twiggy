@@ -31,6 +31,15 @@ export const CITIES: ReadonlyArray<City> = [
   "Pune",
 ];
 
+export const CITY_COORDS: Record<City, { lat: number; lng: number }> = {
+  Bengaluru: { lat: 12.968, lng: 77.5871 },
+  Chennai: { lat: 13.0689, lng: 80.2747 },
+  Delhi: { lat: 28.6225, lng: 77.2146 },
+  Hyderabad: { lat: 17.3892, lng: 78.4804 },
+  Mumbai: { lat: 19.059, lng: 72.8782 },
+  Pune: { lat: 18.5116, lng: 73.8745 },
+};
+
 export const CUISINES = [
   "Biryani",
   "Chinese",

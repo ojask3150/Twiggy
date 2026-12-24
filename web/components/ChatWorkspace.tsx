@@ -6,12 +6,16 @@ import { Brand } from "@/components/Brand";
 import { Composer } from "@/components/Composer";
 import { WorkspaceSkeleton } from "@/components/LoadingSkeleton";
 import { MessageList } from "@/components/MessageList";
+import { SafetyToast } from "@/components/SafetyToast";
 import { SidePanel } from "@/components/SidePanel";
 import { TopBar } from "@/components/TopBar";
 import { streamChat, reconnectStream } from "@/lib/agentStream";
 import { apiJson, ApiError, isAbortError } from "@/lib/api";
+import { nodeForLiveEvent, type GraphNodeId } from "@/lib/graph";
 import { takeChatDraft } from "@/lib/intent";
 import { friendlyError, isAuthError } from "@/lib/messages";
+import { buildQuickReplies } from "@/lib/quickReplies";
+import { safetyEntryFromToolError, type SafetyLogEntry } from "@/lib/safety";
 import {
   createSessionState,
   isActiveOrderStatus,
@@ -29,6 +33,7 @@ import type {
   Profile,
   SessionSnapshot,
   TokenEvent,
+  ToolResultEvent,
 } from "@/lib/types";
 
 const EMPTY_SESSION: SessionState = {
@@ -65,22 +70,35 @@ export function ChatWorkspace() {
   const [restored, setRestored] = useState(false);
   const [speechReply, setSpeechReply] = useState<{ id: string; text: string } | null>(null);
   const [chatDraft, setChatDraft] = useState<string | null>(null);
+  const [safetyLog, setSafetyLog] = useState<SafetyLogEntry[]>([]);
+  const [shieldToast, setShieldToast] = useState<SafetyLogEntry | null>(null);
+  const [liveNode, setLiveNode] = useState<GraphNodeId>("router");
+  const [liveVisited, setLiveVisited] = useState<GraphNodeId[]>(["router"]);
 
   const messages = session.messages;
   const cart = session.cart;
   const pendingConfirmation = messages.some(
     (message) => Boolean(message.confirmation && !message.confirmation.resolved),
   );
+  const latestOrder = session.orders.length ? session.orders[session.orders.length - 1] : null;
+  const activeOrder = [...session.orders].reverse().find((order) => isActiveOrderStatus(order.status));
+  const quickReplies = buildQuickReplies({
+    pendingConfirmation,
+    orderStatus: activeOrder?.status ?? latestOrder?.status ?? null,
+    cartCount: cartItemCount(cart),
+  });
 
   const abortRef = useRef<AbortController | null>(null);
   const followAbortRef = useRef<AbortController | null>(null);
   const slowTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const streamingRef = useRef(false);
   const idRef = useRef(0);
   const confirmationSeqRef = useRef(0);
   const cursorRef = useRef(0);
   const orderStatusRef = useRef<Map<string, OrderStatus>>(new Map());
+  const liveNodeRef = useRef<GraphNodeId>("router");
 
   const makeId = useCallback((prefix: string) => {
     idRef.current += 1;
@@ -219,6 +237,7 @@ export function ChatWorkspace() {
       abortRef.current?.abort();
       followAbortRef.current?.abort();
       if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -236,6 +255,23 @@ export function ChatWorkspace() {
     followAbortRef.current = null;
   }
 
+  function pushSafetyEntry(entry: SafetyLogEntry) {
+    setSafetyLog((previous) => [entry, ...previous].slice(0, 20));
+    setShieldToast(entry);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      if (mountedRef.current) setShieldToast(null);
+    }, 4500);
+  }
+
+  function updateLiveGraph(event: AgentEvent) {
+    const next = nodeForLiveEvent(event, liveNodeRef.current);
+    liveNodeRef.current = next;
+    setLiveNode(next);
+    setLiveVisited((previous) => (previous.includes(next) ? previous : [...previous, next]));
+  }
+
   function sendMessage(text: string, retry = false, responseCardId?: string) {
     const currentAuth = auth;
     if (!currentAuth || streamingRef.current) return;
@@ -250,6 +286,9 @@ export function ChatWorkspace() {
       // Speech cancellation is best-effort.
     }
     setSpeechReply(null);
+    liveNodeRef.current = "router";
+    setLiveNode("router");
+    setLiveVisited(["router"]);
 
     const assistantId = makeId("assistant");
     const userId = makeId("user");
@@ -293,6 +332,14 @@ export function ChatWorkspace() {
       if (event.type === "order_update") {
         const orderEvent = event as OrderUpdateEvent;
         orderStatusRef.current.set(orderEvent.order_id, orderEvent.status);
+      }
+      updateLiveGraph(event);
+      if (event.type === "tool_result") {
+        const resultEvent = event as ToolResultEvent;
+        if (!resultEvent.ok) {
+          const entry = safetyEntryFromToolError(resultEvent.tool, resultEvent.error);
+          if (entry) pushSafetyEntry(entry);
+        }
       }
       let confirmationCardId: string | undefined;
       if (event.type === "confirmation_request") {
@@ -471,6 +518,11 @@ export function ChatWorkspace() {
     orderStatusRef.current = new Map();
     setRestored(false);
     setChatDraft(null);
+    setSafetyLog([]);
+    setShieldToast(null);
+    liveNodeRef.current = "router";
+    setLiveNode("router");
+    setLiveVisited(["router"]);
 
     const nextAuth: StoredAuth = { token: currentAuth.token, sessionId: newSessionId() };
     saveAuth(nextAuth);
@@ -532,6 +584,7 @@ export function ChatWorkspace() {
         onNewChat={() => void handleNewChat()}
         onExit={handleExit}
       />
+      <SafetyToast entry={shieldToast} onDismiss={() => setShieldToast(null)} />
       <main className="chat-layout" id="main-content">
         <section className="chat-panel" aria-labelledby="chat-title">
           <div className="chat-head">
@@ -557,6 +610,7 @@ export function ChatWorkspace() {
             messages={messages}
             isStreaming={isStreaming}
             slow={slow}
+            city={profile.city}
             onSuggestion={(text) => sendMessage(text)}
             onRetry={handleRetry}
             onSendMessage={(text) => sendMessage(text)}
@@ -569,10 +623,17 @@ export function ChatWorkspace() {
             isStreaming={isStreaming}
             replyToSpeak={speechReply}
             initialValue={chatDraft}
+            quickReplies={quickReplies}
           />
         </section>
 
-        <SidePanel profile={profile} cart={cart} />
+        <SidePanel
+          profile={profile}
+          cart={cart}
+          safetyLog={safetyLog}
+          liveNode={liveNode}
+          liveVisited={liveVisited}
+        />
       </main>
     </div>
   );

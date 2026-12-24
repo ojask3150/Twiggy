@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MicIcon, SpeakerIcon, StopIcon } from "@/components/Icons";
+import { SpeakerIcon, StopIcon } from "@/components/Icons";
 import {
   hasSpeechRecognition,
   otherVoiceLang,
@@ -321,19 +321,21 @@ export function VoiceControls({
   if (recognitionSupported === null) return null;
 
   return (
-    <div className="voice-controls" aria-label="Voice controls">
+    <div className={`voice-controls${listening ? " is-listening" : ""}${speaking ? " is-speaking" : ""}`} aria-label="Voice controls">
       {recognitionSupported ? (
         <div className="voice-group">
           <button
             type="button"
-            className={`voice-btn voice-mic${listening ? " is-listening" : ""}`}
+            className={`voice-btn voice-mic voice-orb-btn${listening ? " is-listening" : ""}`}
             onClick={() => (listening ? stopListening(false) : startListening())}
             disabled={disabled}
             aria-pressed={listening}
             aria-label={listening ? "Stop voice input" : "Start voice input"}
             title={listening ? "Stop listening" : `Speak in ${voiceLangName(lang)}`}
           >
-            <MicIcon width={16} height={16} />
+            <span className="voice-orb" aria-hidden="true">
+              <span className="voice-orb-core" />
+            </span>
             <span>{listening ? "Listening..." : "Voice"}</span>
           </button>
           <button

@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUpIcon } from "@/components/Icons";
+import { QuickReplies } from "@/components/QuickReplies";
 import { VoiceControls } from "@/components/VoiceControls";
 import { MAX_MESSAGE_CHARS } from "@/lib/constants";
+import type { QuickReply } from "@/lib/quickReplies";
 
 interface ComposerProps {
   disabled: boolean;
@@ -12,6 +14,7 @@ interface ComposerProps {
   isStreaming?: boolean;
   replyToSpeak?: { id: string; text: string } | null;
   initialValue?: string | null;
+  quickReplies?: QuickReply[];
 }
 
 export function Composer({
@@ -21,6 +24,7 @@ export function Composer({
   isStreaming = disabled,
   replyToSpeak = null,
   initialValue = null,
+  quickReplies = [],
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const valueRef = useRef("");
@@ -105,6 +109,16 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
+      <QuickReplies
+        replies={quickReplies}
+        disabled={disabled}
+        onSend={(message) => {
+          if (disabled) return;
+          valueRef.current = "";
+          setValue("");
+          onSend(message);
+        }}
+      />
       <form className="composer" onSubmit={handleSubmit}>
         <label htmlFor="composer-input" className="sr-only">
           Message Genie
