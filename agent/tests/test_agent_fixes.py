@@ -52,6 +52,14 @@ def test_cuisine_only_requests_route_to_search_not_clarifier():
     assert route == "order" and needs is True
 
 
+def test_missing_cuisine_prompts_do_not_auto_substitute():
+    from agent.prompts import build_system_prompt
+    search = build_system_prompt(PROFILE, {}, node="search_agent")
+    cart = build_system_prompt(PROFILE, {}, node="cart_agent")
+    assert "do NOT add or preview a substitute on your own" in search
+    assert "do NOT substitute another cuisine" in cart
+
+
 def test_invalid_restaurant_id_rejected_without_mcp_call_and_valid_retry_works():
     mcp = FakeMCP(handlers={
         "search_restaurants": lambda args: _search_result(),
