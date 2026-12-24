@@ -76,6 +76,35 @@ CONCRETE_RE = re.compile(
 MAKE_TWO_RE = re.compile(r"make it (?:two|2)|make two", re.I)
 
 
+_BUDGET_NUM = r"(?:₹|rs\.?|inr)?\s*(\d+)"
+_BUDGET_RES = [
+    re.compile(
+        rf"(?:under|below|less than|within|max(?:imum)?(?:\s+budget)?|budget(?:\s+of)?|<=|≤)\s*{_BUDGET_NUM}",
+        re.I,
+    ),
+    re.compile(
+        rf"{_BUDGET_NUM}\s*(?:ke\s+andar|ke\s+andhar|se\s+kam|se\s+zyada\s+nahi|tak|or\s+less|or\s+under|budget)\b",
+        re.I,
+    ),
+    re.compile(rf"\b(?:budget|budget\s+hai|budget\s+is)\s*{_BUDGET_NUM}\b", re.I),
+]
+
+
+def parse_text_budget(text: str | None) -> int | None:
+    """Extract an explicit order budget from English or Hinglish text, else None."""
+    t = text or ""
+    for rx in _BUDGET_RES:
+        m = rx.search(t)
+        if m:
+            try:
+                value = int(m.group(1))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+    return None
+
+
 def classify_regex(text: str, pending: dict | None = None, cart: dict | None = None):
     """Return (route, affirmative, needs_clarification) or None for LLM edge case."""
     t = (text or "").strip()

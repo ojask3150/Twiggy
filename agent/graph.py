@@ -34,7 +34,7 @@ from .prompts import (
     trim_history,
 )
 from .providers import MalformedToolCall, ProviderError, validate_message
-from .routing import classify_regex, is_affirmative, other_reply
+from .routing import classify_regex, is_affirmative, other_reply, parse_text_budget
 from .trace import TraceRecorder
 
 logger = logging.getLogger("twiggy.agent.graph")
@@ -79,9 +79,28 @@ def _validate_tool_args(name: str, args: dict, node_name: str,
     return None
 
 
+def _cuisine_from_text(text: str) -> str | None:
+    t = (text or "").lower()
+    for key, value in (
+        ("biryani", "Biryani"), ("chinese", "Chinese"), ("dessert", "Desserts"),
+        ("mithai", "Desserts"), ("meetha", "Desserts"), ("healthy", "Healthy"),
+        ("seafood", "Seafood"), ("south indian", "South Indian"),
+        ("north indian", "North Indian"), ("street food", "Street Food"),
+    ):
+        if key in t:
+            return value
+    return None
+
+
 def _fallback_search_args(args: dict) -> dict | None:
     args = dict(args or {})
     if args.get("query"):
+        cuisine = _cuisine_from_text(str(args.get("query")))
+        if cuisine and not args.get("cuisine"):
+            alt = {"cuisine": cuisine}
+            if args.get("city") is not None:
+                alt["city"] = args["city"]
+            return alt if alt != args else None
         alt = {k: v for k, v in args.items() if k != "query"}
         return alt if alt != args else None
     if args.get("cuisine"):
@@ -90,6 +109,56 @@ def _fallback_search_args(args: dict) -> dict | None:
             alt["city"] = args["city"]
         return alt if alt != args else None
     return None
+
+
+_ABSENT_CUISINE_RE = re.compile(
+    r"^(?P<city>.+?) has no (?P<cuisine>.+?) restaurants\. "
+    r"Cuisines available in (?P=city): (?P<cuisines>.+?)\.(?: Try one of these or change city\.)?$"
+)
+
+
+def _absent_cuisine_reply(result) -> str | None:
+    if not isinstance(result, dict) or result.get("total") != 0:
+        return None
+    m = _ABSENT_CUISINE_RE.match(str(result.get("hint") or "").strip())
+    if not m:
+        return None
+    city, cuisine, cuisines = m.group("city"), m.group("cuisine"), m.group("cuisines")
+    return (
+        f"{city} has no {cuisine} restaurants. Cuisines available in {city}: {cuisines}. "
+        "Would you like to try one of these cuisines instead?"
+    )
+
+
+def _max_steps_fallback(entries: list[dict]) -> str:
+    found: list[str] = []
+    for e in reversed(entries or []):
+        if not e.get("ok"):
+            continue
+        result = e.get("result") if isinstance(e.get("result"), dict) else {}
+        if e.get("tool") == "search_restaurants":
+            for r in result.get("restaurants") or []:
+                if isinstance(r, dict) and r.get("name"):
+                    found.append(f"{r['name']} ({r.get('cuisine', 'restaurant')})")
+            if found:
+                break
+        if e.get("tool") == "get_menu":
+            dishes = [d.get("name") for d in result.get("dishes") or []
+                      if isinstance(d, dict) and not d.get("blocked") and d.get("name")]
+            if dishes:
+                rname = (result.get("restaurant") or {}).get("name") or "a restaurant"
+                found.extend(dishes[:3])
+                found = [f"{rname}: {', '.join(found)}"]
+                break
+    if found:
+        return (
+            f"I couldn't finish that request within the step limit. I found {', '.join(found[:3])}. "
+            "Which one would you like me to order?"
+        )
+    return (
+        "I couldn't finish that request within the step limit. "
+        "Could you tell me a specific cuisine or dish you would like?"
+    )
 
 
 def _filter_menu_result(result: dict, args: dict) -> dict:
@@ -181,6 +250,11 @@ class AgentState(TypedDict, total=False):
     last_tool_calls: list[dict]
     seen_restaurant_ids: list[str]
     seen_dish_ids: list[str]
+    text_budget: int | None
+    budget_repair_message: str | None
+    budget_repair_attempts: int
+    budget_repair_pending: bool
+    metrics: dict
     events: list[dict]
 
 
@@ -195,6 +269,7 @@ class TurnResult:
     error: str | None = None
     error_code: str | None = None
     llm_calls: int = 0
+    metrics: dict = field(default_factory=dict)
     pending: dict | None = None
     events: list[dict] = field(default_factory=list)
     interrupted: bool = False
@@ -316,7 +391,7 @@ class Agent:
             "verifier": "verifier", END: END,
         })
         graph.add_conditional_edges("verifier", self._after_verifier, {
-            "preview_node": "preview_node", END: END,
+            "preview_node": "preview_node", "cart_agent": "cart_agent", END: END,
         })
         graph.add_conditional_edges("preview_node", self._after_preview, {
             "confirmation_node": "confirmation_node", END: END,
@@ -333,7 +408,49 @@ class Agent:
         graph.add_edge("tracking_node", END)
         return graph.compile(checkpointer=self.checkpointer)
 
+    async def aclose(self) -> None:
+        close = getattr(self.mcp, "aclose", None)
+        if close is not None:
+            try:
+                await close()
+            except Exception:
+                pass
+
     # --- deterministic tool helper ----------------------------------------
+
+    @staticmethod
+    def _merge_metrics(base: dict | None, *, node: str | None = None, llm_calls: int = 0,
+                       llm_ms: int = 0, tool_ms: int = 0, rl_waits: int = 0,
+                       rl_wait_ms: int = 0, rl_retries: int = 0) -> dict:
+        m = copy.deepcopy(base) if isinstance(base, dict) else {}
+        m["llm_calls"] = int(m.get("llm_calls", 0)) + int(llm_calls)
+        m["llm_ms"] = int(m.get("llm_ms", 0)) + int(llm_ms)
+        m["tool_ms"] = int(m.get("tool_ms", 0)) + int(tool_ms)
+        m["rate_limit_waits"] = int(m.get("rate_limit_waits", 0)) + int(rl_waits)
+        m["rate_limit_wait_ms"] = int(m.get("rate_limit_wait_ms", 0)) + int(rl_wait_ms)
+        m["rate_limit_retries"] = int(m.get("rate_limit_retries", 0)) + int(rl_retries)
+        if node:
+            nodes = m.setdefault("nodes", {})
+            nd = nodes.setdefault(node, {"llm_calls": 0, "llm_ms": 0, "tool_ms": 0})
+            nd["llm_calls"] = int(nd.get("llm_calls", 0)) + int(llm_calls)
+            nd["llm_ms"] = int(nd.get("llm_ms", 0)) + int(llm_ms)
+            nd["tool_ms"] = int(nd.get("tool_ms", 0)) + int(tool_ms)
+        return m
+
+    def _llm_stats_snapshot(self) -> dict:
+        stats = getattr(self.llm, "stats", None)
+        if not isinstance(stats, dict):
+            return {"rate_limit_waits": 0, "rate_limit_wait_ms": 0, "rate_limit_retries": 0}
+        return {k: int(stats.get(k, 0)) for k in
+                ("rate_limit_waits", "rate_limit_wait_ms", "rate_limit_retries")}
+
+    @staticmethod
+    def _stats_delta(before: dict, after: dict) -> tuple[int, int, int]:
+        return (
+            after.get("rate_limit_waits", 0) - before.get("rate_limit_waits", 0),
+            after.get("rate_limit_wait_ms", 0) - before.get("rate_limit_wait_ms", 0),
+            after.get("rate_limit_retries", 0) - before.get("rate_limit_retries", 0),
+        )
 
     def _emit_event(self, event_type: str, payload: dict | None = None) -> None:
         if self._event_sink is None:
@@ -425,6 +542,7 @@ class Agent:
         if isinstance(cart, dict) and isinstance(cart.get("restaurant"), dict) and cart["restaurant"].get("id"):
             seen_restaurants.add(cart["restaurant"]["id"])
         menu_cache: dict[str, tuple[dict, bool]] = {}
+        search_cache: dict[str, dict] = {}
 
         def seen_update() -> dict:
             return {
@@ -434,7 +552,7 @@ class Agent:
 
         system = build_system_prompt(profile, cart, summary, node=node_name)
         if extra_context:
-            system += "\n\n" + extra_context[:700]
+            system += "\n\n" + extra_context[:1200]
         messages = [{"role": "system", "content": system}]
         messages.extend(to_llm_messages(history, max_messages=LLM_HISTORY_MESSAGES))
         messages.append({"role": "user", "content": state.get("user_message") or ""})
@@ -459,29 +577,59 @@ class Agent:
         executed: list[str] = []
         last_tool_calls: list[dict] = list(state.get("last_tool_calls") or [])
         retries = 0
+        node_llm_calls = 0
+        node_llm_ms = 0
+        node_tool_ms = 0
+        node_rl_waits = 0
+        node_rl_wait_ms = 0
+        node_rl_retries = 0
+
+        def metrics_update() -> dict:
+            return {
+                "metrics": self._merge_metrics(
+                    state.get("metrics"), node=node_name,
+                    llm_calls=node_llm_calls, llm_ms=node_llm_ms, tool_ms=node_tool_ms,
+                    rl_waits=node_rl_waits, rl_wait_ms=node_rl_wait_ms,
+                    rl_retries=node_rl_retries,
+                )
+            }
+
         for _ in range(self.max_agent_steps):
             llm_calls += 1
+            node_llm_calls += 1
             est = estimate_prompt_tokens(messages, tools)
             logger.info(
                 "llm_call node=%s prompt_tokens_est=%d messages=%d tools=%d",
                 node_name, est, len(messages), len(tools),
             )
+            stats_before = self._llm_stats_snapshot()
+            llm_started = time.perf_counter()
             try:
                 message = await self.llm.chat(messages, tools)
             except Exception as exc:
+                node_llm_ms += int((time.perf_counter() - llm_started) * 1000)
+                dw, dwms, dr = self._stats_delta(stats_before, self._llm_stats_snapshot())
+                node_rl_waits += dw
+                node_rl_wait_ms += dwms
+                node_rl_retries += dr
                 return {
                     "final_text": PROVIDER_FAILURE_MESSAGE, "error": "provider_unavailable",
                     "error_code": _error_code(exc),
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls, **seen_update(),
+                    "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
                 }
+            node_llm_ms += int((time.perf_counter() - llm_started) * 1000)
+            dw, dwms, dr = self._stats_delta(stats_before, self._llm_stats_snapshot())
+            node_rl_waits += dw
+            node_rl_wait_ms += dwms
+            node_rl_retries += dr
             if not isinstance(message, dict):
                 return {
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls, **seen_update(),
+                    "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
                 }
             try:
                 parsed = validate_message(message)
@@ -501,7 +649,7 @@ class Agent:
                     "final_text": MALFORMED_MESSAGE, "error": "malformed_tool_call",
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls, **seen_update(),
+                    "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
                 }
             if not parsed:
                 final_text = (message.get("content") or "").strip()
@@ -511,7 +659,7 @@ class Agent:
                     "final_text": final_text, "error": None,
                     "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
                     "mutations": mutations, "executed": executed,
-                    "last_tool_calls": last_tool_calls, **seen_update(),
+                    "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
                 }
             last_tool_calls = _assistant_tool_calls(parsed)
             messages.append({
@@ -570,6 +718,22 @@ class Agent:
                         "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
                     })
                     continue
+                search_key = None
+                if name == "search_restaurants":
+                    try:
+                        search_key = json.dumps(args or {}, sort_keys=True, default=str)
+                    except Exception:
+                        search_key = str(args)
+                    cached_search = search_cache.get(search_key)
+                    if cached_search is not None:
+                        compact = compact_tool_result(name, cached_search)
+                        if isinstance(compact, dict):
+                            compact["cached_from_earlier_in_turn"] = True
+                        messages.append({
+                            "role": "tool", "tool_call_id": p["id"], "name": name,
+                            "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
+                        })
+                        continue
                 self._emit_event("tool_call", {
                     "call_id": p["id"], "tool": name, "arguments": args or {},
                     "status": "running",
@@ -587,6 +751,7 @@ class Agent:
                         "code": "TOOL_ERROR", "message": str(exc) or "tool call failed", "hint": None
                     }
                 latency_ms = int((time.perf_counter() - started) * 1000)
+                node_tool_ms += latency_ms
                 rec.record(
                     name, args,
                     result=result if ok else None,
@@ -604,6 +769,7 @@ class Agent:
                     cart = result
                     self._emit_event("cart_update", {"cart": result})
                 retry_compact = None
+                early_reply = None
                 if ok:
                     _collect_seen_ids(name, result, seen_restaurants, seen_dishes)
                     if name == "get_menu":
@@ -614,44 +780,65 @@ class Agent:
                                 ("max_price", "spice_max", "veg_only", "query")
                             )
                             menu_cache[rid] = (result, unfiltered)
-                    if name == "search_restaurants" and isinstance(result, dict) and result.get("total") == 0:
-                        alt_args = _fallback_search_args(args or {})
-                        if alt_args is not None:
-                            retry_id = f"{p['id']}_retry"
-                            self._emit_event("tool_call", {
-                                "call_id": retry_id, "tool": name, "arguments": alt_args,
-                                "status": "running",
-                            })
-                            r_ok, r_result, r_error = True, None, None
-                            r_started = time.perf_counter()
-                            try:
-                                r_result = await self.mcp.call_tool(name, alt_args)
-                                if not isinstance(r_result, dict):
-                                    r_result = {"value": r_result}
-                            except ToolError as exc:
-                                r_ok, r_error = False, exc.to_dict()
-                            except Exception as exc:
-                                r_ok, r_error = False, {
-                                    "code": "TOOL_ERROR", "message": str(exc) or "tool call failed",
-                                    "hint": None,
-                                }
-                            r_latency = int((time.perf_counter() - r_started) * 1000)
-                            rec.record(
-                                name, alt_args, result=r_result if r_ok else None,
-                                error=None if r_ok else r_error, ok=r_ok,
-                                latency_ms=r_latency, call_id=retry_id,
-                            )
-                            self._emit_event("tool_result", {
-                                "call_id": retry_id, "tool": name, "ok": r_ok,
-                                "latency_ms": r_latency,
-                                "result": r_result if r_ok else None,
-                                "error": None if r_ok else r_error,
-                            })
-                            if r_ok:
-                                _collect_seen_ids(name, r_result, seen_restaurants, seen_dishes)
-                                retry_compact = compact_tool_result(name, r_result)
-                            else:
-                                retry_compact = {"error": r_error}
+                    if name == "search_restaurants" and isinstance(result, dict):
+                        if search_key is not None:
+                            search_cache[search_key] = result
+                        if result.get("total") == 0:
+                            early_reply = _absent_cuisine_reply(result)
+                        if not early_reply:
+                            alt_args = _fallback_search_args(args or {}) if result.get("total") == 0 else None
+                            if alt_args is not None:
+                                retry_id = f"{p['id']}_retry"
+                                self._emit_event("tool_call", {
+                                    "call_id": retry_id, "tool": name, "arguments": alt_args,
+                                    "status": "running",
+                                })
+                                r_ok, r_result, r_error = True, None, None
+                                r_started = time.perf_counter()
+                                try:
+                                    r_result = await self.mcp.call_tool(name, alt_args)
+                                    if not isinstance(r_result, dict):
+                                        r_result = {"value": r_result}
+                                except ToolError as exc:
+                                    r_ok, r_error = False, exc.to_dict()
+                                except Exception as exc:
+                                    r_ok, r_error = False, {
+                                        "code": "TOOL_ERROR", "message": str(exc) or "tool call failed",
+                                        "hint": None,
+                                    }
+                                r_latency = int((time.perf_counter() - r_started) * 1000)
+                                node_tool_ms += r_latency
+                                rec.record(
+                                    name, alt_args, result=r_result if r_ok else None,
+                                    error=None if r_ok else r_error, ok=r_ok,
+                                    latency_ms=r_latency, call_id=retry_id,
+                                )
+                                self._emit_event("tool_result", {
+                                    "call_id": retry_id, "tool": name, "ok": r_ok,
+                                    "latency_ms": r_latency,
+                                    "result": r_result if r_ok else None,
+                                    "error": None if r_ok else r_error,
+                                })
+                                if r_ok:
+                                    _collect_seen_ids(name, r_result, seen_restaurants, seen_dishes)
+                                    try:
+                                        alt_key = json.dumps(alt_args, sort_keys=True, default=str)
+                                    except Exception:
+                                        alt_key = str(alt_args)
+                                    if isinstance(r_result, dict):
+                                        search_cache[alt_key] = r_result
+                                    early_reply = _absent_cuisine_reply(r_result)
+                                    if not early_reply:
+                                        retry_compact = compact_tool_result(name, r_result)
+                                else:
+                                    retry_compact = {"error": r_error}
+                if early_reply:
+                    return {
+                        "final_text": early_reply, "error": None,
+                        "trace": rec.entries, "llm_calls": llm_calls, "cart": cart,
+                        "mutations": mutations, "executed": executed,
+                        "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
+                    }
                 compact = compact_tool_result(name, result if ok else {"error": error})
                 if retry_compact is not None:
                     compact = {
@@ -664,16 +851,17 @@ class Agent:
                     "content": json.dumps(compact, ensure_ascii=False, separators=(",", ":")),
                 })
         return {
-            "final_text": "I couldn't finish that request. Please try again.",
+            "final_text": _max_steps_fallback(rec.entries),
             "error": "max_steps", "trace": rec.entries, "llm_calls": llm_calls,
             "cart": cart, "mutations": mutations, "executed": executed,
-            "last_tool_calls": last_tool_calls, **seen_update(),
+            "last_tool_calls": last_tool_calls, **seen_update(), **metrics_update(),
         }
 
     # --- router -----------------------------------------------------------
 
-    async def _classify_with_llm(self, state: AgentState) -> tuple[str, bool, int, str | None, str, str | None]:
-        """Return (route, affirmative, llm_calls, error, final_text, error_code)."""
+    async def _classify_with_llm(self, state: AgentState):
+        """Return (route, affirmative, llm_calls, error, final_text, error_code, metrics_delta).
+        """
         payload = {
             "profile": state.get("profile") or {},
             "cart": state.get("cart") or {},
@@ -691,37 +879,60 @@ class Agent:
             },
             {"role": "user", "content": state.get("user_message") or ""},
         ]
+        stats_before = self._llm_stats_snapshot()
+        started = time.perf_counter()
         try:
             msg = await self.llm.chat(messages, [])
         except Exception as exc:
-            return ("other", False, 1, "provider_unavailable", PROVIDER_FAILURE_MESSAGE, _error_code(exc))
+            llm_ms = int((time.perf_counter() - started) * 1000)
+            dw, dwms, dr = self._stats_delta(stats_before, self._llm_stats_snapshot())
+            delta = {"llm_calls": 1, "llm_ms": llm_ms,
+                     "rl_waits": dw, "rl_wait_ms": dwms, "rl_retries": dr}
+            return ("other", False, 1, "provider_unavailable", PROVIDER_FAILURE_MESSAGE,
+                    _error_code(exc), delta)
+        llm_ms = int((time.perf_counter() - started) * 1000)
+        dw, dwms, dr = self._stats_delta(stats_before, self._llm_stats_snapshot())
+        delta = {"llm_calls": 1, "llm_ms": llm_ms,
+                 "rl_waits": dw, "rl_wait_ms": dwms, "rl_retries": dr}
         content = (msg.get("content") or "").strip().lower()
         route = content.split()[0].strip(".,!:;") if content.split() else "other"
         if route not in {"order", "edit", "confirm", "track", "other"}:
             route = "other"
         affirmative = route == "confirm" and is_affirmative(state.get("user_message") or "")
-        return (route, affirmative, 1, None, "", None)
+        return (route, affirmative, 1, None, "", None, delta)
 
     async def _router_step(self, state: AgentState) -> dict:
         turn = state.get("turn", 0)
         rec = TraceRecorder(turn=turn, entries=[])
         llm_calls = state.get("llm_calls", 0)
+        router_started = time.perf_counter()
         ok, cart_result, error, trace = await self._call_tool_det(
             "view_cart", {}, turn, rec.entries, call_id=f"call_view_cart_{turn}"
         )
+        router_tool_ms = int((time.perf_counter() - router_started) * 1000)
         rec.entries = trace
         cart = cart_result if ok and isinstance(cart_result, dict) else {"error": error}
         text = state.get("user_message") or ""
         pending = state.get("pending")
+        text_budget = parse_text_budget(text)
         classified = classify_regex(text, pending=pending, cart=cart)
         err = None
         error_code = None
         final_text = ""
+        router_llm_calls = 0
+        router_llm_ms = 0
+        router_rl_waits = 0
+        router_rl_wait_ms = 0
+        router_rl_retries = 0
         if classified is None:
-            route, affirmative, extra_calls, err, final_text, error_code = await self._classify_with_llm(
-                {**state, "cart": cart}
-            )
+            (route, affirmative, extra_calls, err, final_text, error_code,
+             delta) = await self._classify_with_llm({**state, "cart": cart})
             llm_calls += extra_calls
+            router_llm_calls = delta.get("llm_calls", 0)
+            router_llm_ms = delta.get("llm_ms", 0)
+            router_rl_waits = delta.get("rl_waits", 0)
+            router_rl_wait_ms = delta.get("rl_wait_ms", 0)
+            router_rl_retries = delta.get("rl_retries", 0)
             needs_clarification = False
         else:
             route, affirmative, needs_clarification = classified
@@ -737,6 +948,16 @@ class Agent:
             "error": err,
             "error_code": error_code,
             "final_text": final_text,
+            "text_budget": text_budget,
+            "budget_repair_message": None,
+            "budget_repair_attempts": 0,
+            "budget_repair_pending": False,
+            "metrics": self._merge_metrics(
+                state.get("metrics"), node="router",
+                llm_calls=router_llm_calls, llm_ms=router_llm_ms, tool_ms=router_tool_ms,
+                rl_waits=router_rl_waits, rl_wait_ms=router_rl_wait_ms,
+                rl_retries=router_rl_retries,
+            ),
         }
 
     async def _router_node(self, state: AgentState) -> dict:
@@ -776,6 +997,7 @@ class Agent:
             "llm_calls": res["llm_calls"],
             "cart": res["cart"],
             "last_tool_calls": res.get("last_tool_calls") or [],
+            "metrics": res.get("metrics") or state.get("metrics") or {},
         }
 
     # --- search agent -----------------------------------------------------
@@ -801,6 +1023,7 @@ class Agent:
             "last_tool_calls": res.get("last_tool_calls") or [],
             "seen_restaurant_ids": res.get("seen_restaurant_ids") or state.get("seen_restaurant_ids") or [],
             "seen_dish_ids": res.get("seen_dish_ids") or state.get("seen_dish_ids") or [],
+            "metrics": res.get("metrics") or state.get("metrics") or {},
         }
 
     def _after_search(self, state: AgentState) -> str:
@@ -816,6 +1039,9 @@ class Agent:
         extra = ""
         if state.get("search_summary"):
             extra = "SEARCH AGENT FINDINGS:\n" + state["search_summary"]
+        if state.get("budget_repair_message"):
+            repair = "BUDGET REPAIR REQUIRED:\n" + state["budget_repair_message"]
+            extra = repair + ("\n\n" + extra if extra else "")
         res = await self._run_llm_loop(
             state,
             node_name="cart_agent",
@@ -826,8 +1052,19 @@ class Agent:
         texts = list(state.get("agent_texts") or [])
         if res["final_text"]:
             texts.append(res["final_text"])
+        final_text = res["final_text"]
+        if state.get("budget_repair_pending") and not mutated:
+            cart_now = res["cart"] if isinstance(res.get("cart"), dict) else (state.get("cart") or {})
+            total_now = cart_now.get("total")
+            budget = state.get("text_budget")
+            final_text = (
+                f"Cart total Rs {total_now} exceeds your Rs {budget} budget; "
+                "I can't adjust the cart further here. Would you like to reduce the quantity "
+                f"or pick a cheaper option under Rs {budget}?"
+            )
+            texts.append(final_text)
         updates = {
-            "final_text": res["final_text"],
+            "final_text": final_text,
             "error": res["error"],
             "error_code": res.get("error_code"),
             "trace": res["trace"],
@@ -838,6 +1075,9 @@ class Agent:
             "last_tool_calls": res.get("last_tool_calls") or [],
             "seen_restaurant_ids": res.get("seen_restaurant_ids") or state.get("seen_restaurant_ids") or [],
             "seen_dish_ids": res.get("seen_dish_ids") or state.get("seen_dish_ids") or [],
+            "budget_repair_pending": False,
+            "budget_repair_message": None,
+            "metrics": res.get("metrics") or state.get("metrics") or {},
         }
         if mutated:
             updates["pending"] = None
@@ -852,14 +1092,20 @@ class Agent:
 
     async def _verifier_node(self, state: AgentState) -> dict:
         turn = state.get("turn", 0)
+        verifier_started = time.perf_counter()
         ok, cart_result, error, trace = await self._call_tool_det(
             "view_cart", {}, turn, state.get("trace") or [], call_id=f"call_verify_cart_{turn}"
+        )
+        verifier_metrics = self._merge_metrics(
+            state.get("metrics"), node="verifier",
+            tool_ms=int((time.perf_counter() - verifier_started) * 1000),
         )
         if not ok:
             return {
                 "verification_ok": False,
                 "final_text": f"I can't preview the cart right now: {(error or {}).get('message', 'view_cart failed')}",
                 "pending": None, "trace": trace, "error": (error or {}).get("code"),
+                "metrics": verifier_metrics,
             }
         cart = cart_result if isinstance(cart_result, dict) else {}
         items = cart.get("items") or []
@@ -876,31 +1122,75 @@ class Agent:
             reasons.append("cart is empty")
         for v in violations:
             reasons.append(v.get("reason") or v.get("code") or "cart violation")
-        if over_budget:
-            reasons.append(f"total Rs {total} exceeds budget Rs {budget}")
         if closed:
             reasons.append(f"{restaurant.get('name') or restaurant.get('id')} is closed")
+        text_budget = state.get("text_budget")
+        over_text_budget = (
+            text_budget is not None and total is not None and total > text_budget
+        )
+        if not reasons and over_text_budget:
+            attempts = int(state.get("budget_repair_attempts") or 0)
+            if attempts < 1:
+                repair = (
+                    f"Cart total Rs {total} exceeds the user's Rs {text_budget} budget. "
+                    f"Reduce quantity or pick something cheaper so the total is at most Rs {text_budget}."
+                )
+                return {
+                    "verification_ok": False,
+                    "budget_repair_pending": True,
+                    "budget_repair_message": repair,
+                    "budget_repair_attempts": attempts + 1,
+                    "pending": None, "cart": cart, "trace": trace, "error": None,
+                    "metrics": verifier_metrics,
+                }
+            return {
+                "verification_ok": False,
+                "budget_repair_pending": False,
+                "pending": None, "cart": cart, "trace": trace, "error": None,
+                "final_text": (
+                    f"Cart total Rs {total} exceeds your Rs {text_budget} budget. "
+                    "Would you like me to reduce the quantity or pick a cheaper option "
+                    f"under Rs {text_budget}?"
+                ),
+                "metrics": verifier_metrics,
+            }
+        if over_budget:
+            reasons.append(f"total Rs {total} exceeds budget Rs {budget}")
         if reasons:
             return {
                 "verification_ok": False,
+                "budget_repair_pending": False,
                 "final_text": "I can't preview that cart: " + "; ".join(reasons) + ".",
                 "pending": None, "cart": cart, "trace": trace, "error": None,
+                "metrics": verifier_metrics,
             }
         return {
             "verification_ok": True,
+            "budget_repair_pending": False,
             "pending": None,
             "cart": cart, "trace": trace, "error": None,
+            "metrics": verifier_metrics,
         }
 
     def _after_verifier(self, state: AgentState) -> str:
+        if state.get("budget_repair_pending"):
+            return "cart_agent"
         return "preview_node" if state.get("verification_ok") else END
 
     # --- preview (deterministic, no LLM) ----------------------------------
 
     async def _preview_node(self, state: AgentState) -> dict:
         turn = state.get("turn", 0)
+        preview_args = {}
+        if state.get("text_budget") is not None:
+            preview_args["budget_override"] = int(state["text_budget"])
+        preview_started = time.perf_counter()
         ok, preview, error, trace = await self._call_tool_det(
-            "preview_order", {}, turn, state.get("trace") or [], call_id=f"call_preview_{turn}"
+            "preview_order", preview_args, turn, state.get("trace") or [], call_id=f"call_preview_{turn}"
+        )
+        preview_metrics = self._merge_metrics(
+            state.get("metrics"), node="preview_node",
+            tool_ms=int((time.perf_counter() - preview_started) * 1000),
         )
         if not ok:
             code = (error or {}).get("code")
@@ -917,6 +1207,7 @@ class Agent:
                 "final_text": text,
                 "trace": trace,
                 "error": code,
+                "metrics": preview_metrics,
             }
         cart = state.get("cart") or {}
         total = preview.get("total") or 0
@@ -952,6 +1243,7 @@ class Agent:
             "trace": trace,
             "error": None,
             "verification_ok": True,
+            "metrics": preview_metrics,
         }
 
     def _after_preview(self, state: AgentState) -> str:
@@ -988,6 +1280,8 @@ class Agent:
             for k in (
                 "user_message", "turn", "profile", "base_history", "summary",
                 "cart", "trace", "llm_calls", "affirmative", "needs_clarification",
+                "text_budget", "budget_repair_message", "budget_repair_attempts",
+                "budget_repair_pending", "metrics",
             )
             if k in resume
         }
@@ -1056,6 +1350,8 @@ class Agent:
             for k in (
                 "user_message", "turn", "profile", "base_history", "summary",
                 "cart", "trace", "llm_calls", "affirmative", "needs_clarification", "route",
+                "text_budget", "budget_repair_message", "budget_repair_attempts",
+                "budget_repair_pending", "metrics",
             )
             if k in state
         }
@@ -1139,9 +1435,11 @@ class Agent:
             args["acknowledge_high_value"] = True
         if over_budget:
             args["acknowledge_over_budget"] = True
+        place_started = time.perf_counter()
         ok, order, error, trace = await self._call_tool_det(
             "place_order", args, turn, state.get("trace") or [], call_id=f"call_place_{turn}"
         )
+        order_tool_ms = int((time.perf_counter() - place_started) * 1000)
         if not ok:
             code = (error or {}).get("code")
             message = (error or {}).get("message") or "place_order failed"
@@ -1156,10 +1454,18 @@ class Agent:
             return {
                 "final_text": text, "pending": None, "confirmed": False,
                 "order_result": {}, "trace": trace, "error": code,
+                "metrics": self._merge_metrics(
+                    state.get("metrics"), node="order_node", tool_ms=order_tool_ms
+                ),
             }
         order_id = order.get("order_id")
+        cart_started = time.perf_counter()
         ok_cart, cart_after, _, trace = await self._call_tool_det(
             "view_cart", {}, turn, trace, call_id=f"call_cart_after_order_{turn}"
+        )
+        order_tool_ms += int((time.perf_counter() - cart_started) * 1000)
+        order_metrics = self._merge_metrics(
+            state.get("metrics"), node="order_node", tool_ms=order_tool_ms
         )
         if not (ok_cart and isinstance(cart_after, dict)):
             cart_after = {
@@ -1180,6 +1486,7 @@ class Agent:
             "cart": cart_after,
             "trace": trace,
             "error": None,
+            "metrics": order_metrics,
         }
 
     def _after_order(self, state: AgentState) -> str:
@@ -1200,14 +1507,20 @@ class Agent:
                 "final_text": "Which order would you like to track? Please share the order id (ord_...).",
                 "error": None,
             }
+        track_started = time.perf_counter()
         ok, result, error, trace = await self._call_tool_det(
             "track_order", {"order_id": order_id}, turn, state.get("trace") or [],
             call_id=f"call_track_{turn}",
+        )
+        tracking_metrics = self._merge_metrics(
+            state.get("metrics"), node="tracking_node",
+            tool_ms=int((time.perf_counter() - track_started) * 1000),
         )
         if not ok:
             return {
                 "final_text": f"I couldn't track {order_id}: {(error or {}).get('message', 'track failed')}",
                 "trace": trace, "error": (error or {}).get("code"),
+                "metrics": tracking_metrics,
             }
         status = result.get("status")
         event = {
@@ -1236,6 +1549,7 @@ class Agent:
             "last_order_status": status,
             "trace": trace,
             "error": None,
+            "metrics": tracking_metrics,
         }
 
     # --- public API -------------------------------------------------------
@@ -1293,6 +1607,7 @@ class Agent:
                 "cart": vals.get("cart") or {},
                 "trace": [],
                 "llm_calls": 0,
+                "metrics": dict(vals.get("metrics") or {}),
             })
             if prep.get("error") == "provider_unavailable":
                 final_text = prep.get("final_text") or PROVIDER_FAILURE_MESSAGE
@@ -1308,6 +1623,7 @@ class Agent:
                     summary=summary_trimmed, cart=prep.get("cart"), error="provider_unavailable",
                     error_code=prep.get("error_code"),
                     llm_calls=prep.get("llm_calls", 0), pending=base_pending,
+                    metrics=prep.get("metrics") or {},
                     interrupted=True, route=prep.get("route"),
                 )
             resume_payload = {
@@ -1322,6 +1638,11 @@ class Agent:
                 "route": prep.get("route"),
                 "affirmative": prep.get("affirmative", False),
                 "needs_clarification": prep.get("needs_clarification", False),
+                "text_budget": prep.get("text_budget"),
+                "budget_repair_message": None,
+                "budget_repair_attempts": 0,
+                "budget_repair_pending": False,
+                "metrics": prep.get("metrics") or {},
             }
             graph_result = await self._graph.ainvoke(Command(resume=resume_payload), config)
         else:
@@ -1355,6 +1676,11 @@ class Agent:
                 "last_tool_calls": [],
                 "seen_restaurant_ids": [],
                 "seen_dish_ids": [],
+                "text_budget": vals.get("text_budget"),
+                "budget_repair_message": None,
+                "budget_repair_attempts": 0,
+                "budget_repair_pending": False,
+                "metrics": dict(vals.get("metrics") or {}),
             }
             graph_result = await self._graph.ainvoke(initial, config)
 
@@ -1377,6 +1703,7 @@ class Agent:
         trace_out = list(vals2.get("trace") or [])
         llm_calls_out = vals2.get("llm_calls", 0)
         cart_out = vals2.get("cart")
+        metrics_out = dict(vals2.get("metrics") or {})
         base_hist_final = list(vals2.get("base_history") or kept)
         new_history = base_hist_final + [user_msg, assistant_msg]
         await self._graph.aupdate_state(config, {
@@ -1394,6 +1721,7 @@ class Agent:
             error=vals2.get("error"),
             error_code=vals2.get("error_code"),
             llm_calls=llm_calls_out,
+            metrics=metrics_out,
             pending=vals2.get("pending"),
             events=list(vals2.get("events") or []),
             interrupted=bool(snap2.next),

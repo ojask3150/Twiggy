@@ -339,8 +339,10 @@ def test_N15_no_restaurant_matches_explains_and_offers_alternative():
     ])
     res = run(Agent(llm, mcp).run_turn(intent["text"], intent["profile"]))
     assert "Pune has no Biryani" in res.final_text
-    tool_msg = [m for m in llm.calls[1]["messages"] if m["role"] == "tool"][0]
-    assert "Pune has no Biryani restaurants" in tool_msg["content"]
+    assert "Cuisines available in Pune" in res.final_text
+    assert "?" in res.final_text
+    assert res.llm_calls == 1
+    assert len(llm.calls) == 1
     assert res.trace[1]["tool"] == "search_restaurants" and res.trace[1]["result"]["total"] == 0
 
 

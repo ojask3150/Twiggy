@@ -109,19 +109,46 @@ class StreamableHTTPMCPClient:
         self.timeout = timeout
         self.retries = max(0, retries)
         self._tools_cache: list[dict] | None = None
+        self._stack = None
+        self._session_obj = None
 
-    @asynccontextmanager
-    async def _session(self):
+    async def _ensure_session(self):
+        if self._session_obj is not None:
+            return self._session_obj
+        from contextlib import AsyncExitStack
+
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
 
-        headers = {"Authorization": f"Bearer {self.token}"}
-        async with streamablehttp_client(
-            self.url, headers=headers, timeout=self.timeout, sse_read_timeout=self.timeout
-        ) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield session
+        stack = AsyncExitStack()
+        try:
+            headers = {"Authorization": f"Bearer {self.token}"}
+            read, write, _ = await stack.enter_async_context(
+                streamablehttp_client(
+                    self.url, headers=headers, timeout=self.timeout,
+                    sse_read_timeout=self.timeout,
+                )
+            )
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+        except Exception:
+            await stack.aclose()
+            raise
+        self._stack = stack
+        self._session_obj = session
+        return session
+
+    async def aclose(self) -> None:
+        stack, self._stack, self._session_obj = self._stack, None, None
+        if stack is not None:
+            try:
+                await stack.aclose()
+            except Exception:
+                pass
+
+    @asynccontextmanager
+    async def _session(self):
+        yield await self._ensure_session()
 
     async def _with_retry(self, fn):
         last_exc = None
@@ -133,6 +160,7 @@ class StreamableHTTPMCPClient:
             except Exception as exc:  # network/cold-start/session failure
                 last_exc = exc
                 if attempt < self.retries:
+                    await self.aclose()
                     await asyncio.sleep(0.5 * (attempt + 1))
         raise last_exc
 

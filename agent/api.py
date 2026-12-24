@@ -288,7 +288,12 @@ async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
             for attempt in range(2):
                 try:
                     agent = make_agent(token, cp, runtime.emit)
-                    result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+                    try:
+                        result = await agent.run_turn(message, profile, thread_id=runtime.thread_id)
+                    finally:
+                        close = getattr(agent, "aclose", None)
+                        if close is not None:
+                            await close()
                     break
                 except Exception as exc:
                     if attempt == 0 and _is_retryable_checkpointer_error(exc):
@@ -508,6 +513,7 @@ async def get_session(session_id: str, request: Request):
         "turn": values.get("next_turn", 0),
         "interrupted": "confirmation_node" in snap["next"],
         "last_event_seq": runtime.events[-1]["seq"] if runtime and runtime.events else 0,
+        "metrics": values.get("metrics") or {},
     }
 
 

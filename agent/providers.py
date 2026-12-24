@@ -215,6 +215,11 @@ class ProviderChain:
 
     def __init__(self, providers: list[Any]):
         self.providers = list(providers)
+        self.stats = {
+            "rate_limit_waits": 0,
+            "rate_limit_wait_ms": 0,
+            "rate_limit_retries": 0,
+        }
 
     async def _attempt(self, provider, messages: list[dict], tools: list[dict] | None) -> dict:
         msg = await provider.chat(messages, tools)
@@ -254,6 +259,9 @@ class ProviderChain:
                             "provider rate limited provider=%s status=%s retry_after=%s wait=%.2fs",
                             pname, exc.status, exc.retry_after, wait,
                         )
+                        self.stats["rate_limit_waits"] += 1
+                        self.stats["rate_limit_wait_ms"] += int(round(wait * 1000))
+                        self.stats["rate_limit_retries"] += 1
                         await asyncio.sleep(wait)
                         return await self._attempt(provider, messages, tools)
                     raise

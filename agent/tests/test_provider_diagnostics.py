@@ -234,6 +234,9 @@ def test_429_retry_hint_waits_once_then_succeeds():
     msg = run(chain.chat([{"role": "user", "content": "hi"}], []))
     assert msg["content"] == "ok after 429 retry"
     assert calls["n"] == 2
+    assert chain.stats["rate_limit_waits"] == 1
+    assert chain.stats["rate_limit_retries"] == 1
+    assert chain.stats["rate_limit_wait_ms"] >= 10
 
     # Retry once, then fall back if the second attempt is still 429.
     calls2 = {"n": 0}
