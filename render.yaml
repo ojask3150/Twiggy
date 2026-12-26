@@ -1,9 +1,10 @@
 services:
   - type: web
     name: twiggy-backend
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r ../requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -15,6 +16,10 @@ services:
         value: "5"
       - key: AGENT_PG_POOL_TIMEOUT
         value: "15"
+      - key: AGENT_PG_POOL_MAX_IDLE
+        value: "120"
+      - key: AGENT_PG_POOL_MAX_LIFETIME
+        value: "600"
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY
@@ -31,5 +36,7 @@ services:
         value: gemini,groq,openrouter
       - key: CORS_ORIGINS
         sync: false
-      - key: TWIGGY_DATA_DIR
-        value: /app/data
+      - key: AGENT_DAILY_IP_CAP
+        value: "30"
+      - key: AGENT_DAILY_GLOBAL_CAP
+        value: "100"
