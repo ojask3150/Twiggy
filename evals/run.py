@@ -504,6 +504,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-extras", action="store_true")
     parser.add_argument("--extras-only", action="store_true")
     parser.add_argument("--extra-kind", default=None)
+    parser.add_argument("--stop-on-infra", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--delay", type=float, default=2.0)
     parser.add_argument("--timeout", type=float, default=120.0)
@@ -568,6 +569,9 @@ def main(argv=None) -> int:
                     print(f"    infra: {rec['infra']}", flush=True)
                 elif rec.get("status") == "agent_failure":
                     print(f"    final_text: {(rec.get('final_text') or '')[:240]!r}", flush=True)
+                if args.stop_on_infra and rec.get("status") == "infra_failure":
+                    print("stopping on first infra failure", flush=True)
+                    return 1
                 if idx < len(intents) - 1 and args.delay > 0:
                     time.sleep(args.delay)
         for idx, scenario in enumerate(extras):
@@ -584,6 +588,9 @@ def main(argv=None) -> int:
             )
             if rec.get("infra"):
                 print(f"    infra: {rec['infra']}", flush=True)
+            if args.stop_on_infra and rec.get("status") == "infra_failure":
+                print("stopping on first infra failure", flush=True)
+                return 1
             if idx < len(extras) - 1 and args.delay > 0:
                 time.sleep(args.delay)
     finally:
