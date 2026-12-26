@@ -4,6 +4,8 @@ const BUSY_MESSAGE =
   "The kitchen is busy right now. Give it a few seconds, then try again.";
 const ASSISTANT_DOWN_MESSAGE =
   "Genie's assistant service is taking a short break. Please try again in a moment.";
+const QUOTA_MESSAGE = "Genie is resting, daily limit reached";
+const PROVIDER_UNAVAILABLE_MESSAGE = "Genie is having trouble right now. Please try again shortly.";
 const SESSION_STORAGE_MESSAGE =
   "Genie couldn't open your saved session just now. Please try again shortly.";
 const GENERIC_AGENT_ERROR = "Genie couldn't finish that request. Please try again.";
@@ -19,9 +21,12 @@ export function friendlyAgentError(code?: string | null, fallback = GENERIC_AGEN
       return BUSY_MESSAGE;
     case "provider_rate_limited":
       return "Genie's thinking queue is full right now. Give it a few seconds, then try again.";
+    case "provider_quota_exhausted":
+      return QUOTA_MESSAGE;
+    case "provider_unavailable":
+      return PROVIDER_UNAVAILABLE_MESSAGE;
     case "provider_auth":
     case "provider_model_not_found":
-    case "provider_unavailable":
     case "provider_error":
     case "provider_timeout":
       return ASSISTANT_DOWN_MESSAGE;
@@ -101,14 +106,14 @@ export function friendlyError(
   if (isAbortError(error)) return "";
 
   if (error instanceof ApiError) {
+    if (error.code.startsWith("provider_")) {
+      return friendlyAgentError(error.code);
+    }
     if (error.code === "RATE_LIMITED" || error.status === 429) {
       return BUSY_MESSAGE;
     }
     if (error.code === "AUTH_REQUIRED" || error.code === "AUTH_INVALID") {
       return "Your table session has expired. Please start again.";
-    }
-    if (error.code.startsWith("provider_")) {
-      return friendlyAgentError(error.code);
     }
     if (error.code === "checkpointer_error") {
       return SESSION_STORAGE_MESSAGE;
