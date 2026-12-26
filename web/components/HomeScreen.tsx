@@ -10,6 +10,7 @@ import { EffectsToggle } from "@/components/EffectsToggle";
 import { HeroPhotoCards } from "@/components/HeroPhotoCards";
 import { ArrowRightIcon, CartIcon } from "@/components/Icons";
 import { HomeSkeleton } from "@/components/LoadingSkeleton";
+import { PicksRail } from "@/components/PicksRail";
 import { RestaurantCard } from "@/components/RestaurantCard";
 import { apiJson, isAbortError } from "@/lib/api";
 import {
@@ -336,19 +337,30 @@ export function HomeScreen() {
         </section>
 
         <section className="home-discovery" aria-labelledby="home-discovery-title">
-          <div className="home-section-head">
-            <div>
-              <p className="eyebrow">Browse without the chat</p>
-              <h2 id="home-discovery-title">What are you craving?</h2>
+          <div className="home-discovery-grid">
+            <div className="home-discovery-main">
+              <div className="home-section-head">
+                <div>
+                  <p className="eyebrow">Browse without the chat</p>
+                  <h2 id="home-discovery-title">What are you craving?</h2>
+                </div>
+              </div>
+              <CuisineChips
+                selected={activeCuisine}
+                onSelect={handleSelectCuisine}
+                city={profile.city}
+                ariaLabel="Filter Home by cuisine"
+              />
+              <HeroPhotoCards onPick={handlePickDish} activeDish={activeQuery || null} />
             </div>
+            {token ? (
+              <PicksRail
+                token={token}
+                profile={profile}
+                onOpenDish={(dish) => openChatWithDraft(`Add ${dish.name} (${dish.id})`)}
+              />
+            ) : null}
           </div>
-          <CuisineChips
-            selected={activeCuisine}
-            onSelect={handleSelectCuisine}
-            city={profile.city}
-            ariaLabel="Filter Home by cuisine"
-          />
-          <HeroPhotoCards onPick={handlePickDish} activeDish={activeQuery || null} />
         </section>
 
         <section className="home-filter-bar" aria-label="Active filters">

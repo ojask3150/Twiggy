@@ -14,6 +14,7 @@ import { apiJson, ApiError, isAbortError } from "@/lib/api";
 import { nodeForLiveEvent, type GraphNodeId } from "@/lib/graph";
 import { takeChatDraft } from "@/lib/intent";
 import { friendlyError, isAuthError } from "@/lib/messages";
+import { recordOrderUpdate } from "@/lib/orderHistory";
 import { buildQuickReplies } from "@/lib/quickReplies";
 import { safetyEntryFromToolError, type SafetyLogEntry } from "@/lib/safety";
 import {
@@ -152,6 +153,7 @@ export function ChatWorkspace() {
                 }
                 if (event.type === "order_update") {
                   const orderEvent = event as OrderUpdateEvent;
+                  recordOrderUpdate(orderEvent);
                   orderStatusRef.current.set(orderEvent.order_id, orderEvent.status);
                   dispatch({ type: "event", event, assistantId: null, mode: "order-only" });
                 }
@@ -331,6 +333,7 @@ export function ChatWorkspace() {
       }
       if (event.type === "order_update") {
         const orderEvent = event as OrderUpdateEvent;
+        recordOrderUpdate(orderEvent);
         orderStatusRef.current.set(orderEvent.order_id, orderEvent.status);
       }
       updateLiveGraph(event);
