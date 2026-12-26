@@ -37,6 +37,8 @@ MCP Inspector: transport **Streamable HTTP**, URL `http://127.0.0.1:8000/mcp` (o
 
 Live web app: `https://twiggy-xi.vercel.app` (Next.js frontend in `web/`)
 
+Demo video: `web/public/demo/twiggy-demo.mp4` / `.webm` / `-poster.jpg`, recorded from the real app with `web/scripts/record-demo.mjs` (raw clips stay gitignored in `web/raw-demo/`). The main flow is a real live run with one throwaway guest order; the tracker segment was recorded on a local stack with an accelerated order simulator (`SIM_SPEED` env var) and is marked on screen as sped up. No events are fabricated.
+
 Live backend URL (permanent, Render + Render Postgres): `https://twiggy-backend-pcij.onrender.com` → MCP endpoint `https://twiggy-backend-pcij.onrender.com/mcp`
 
 > Note: DB is Neon free Postgres (no expiry; sleeps on idle, wakes on first query). `/healthz` is DB-free liveness and `/readyz` checks DB. Render free web services sleep after inactivity; keep-warm is handled by `.github/workflows/keepwarm.yml` (10-minute `/healthz` ping) and an UptimeRobot free HTTPS monitor (5-minute `/healthz` ping). Only one Render service is used (agent will be mounted inside the same FastAPI app to fit within the 750 free hours). Earlier Cloudflare quick tunnel is retired.

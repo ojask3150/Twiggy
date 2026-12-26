@@ -111,8 +111,8 @@ export function DemoVideo({ className = "" }: DemoVideoProps) {
             className="demo-poster"
             src={DEMO_VIDEO_CONFIG.poster}
             alt="Twiggy Genie demo poster"
-            width={720}
-            height={1280}
+            width={540}
+            height={1168}
             loading="lazy"
             decoding="async"
           />

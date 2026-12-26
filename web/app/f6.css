@@ -629,7 +629,7 @@
 .phone-frame {
   position: relative;
   width: min(232px, 60vw);
-  aspect-ratio: 9 / 16;
+  aspect-ratio: 390 / 844;
   padding: 10px;
   border: 3px solid var(--ink);
   border-radius: 34px;
@@ -883,7 +883,7 @@
 
 .safety-toast {
   position: fixed;
-  top: 76px;
+  bottom: 14px;
   left: 50%;
   z-index: 950;
   display: flex;
@@ -896,13 +896,14 @@
   background: var(--lime);
   box-shadow: 5px 5px 0 var(--ink);
   transform: translateX(-50%);
+  pointer-events: none;
   animation: toastDrop 0.28s var(--ease);
 }
 
 @keyframes toastDrop {
   from {
     opacity: 0;
-    transform: translate(-50%, -14px);
+    transform: translate(-50%, 14px);
   }
   to {
     opacity: 1;
@@ -961,6 +962,7 @@
   font-weight: 900;
   line-height: 1;
   cursor: pointer;
+  pointer-events: auto;
 }
 
 .safety-toast-close:hover {
@@ -1306,7 +1308,7 @@ html.reduce-effects .genie-node.is-active {
   }
 
   .safety-toast {
-    top: 62px;
+    bottom: 10px;
     padding: 10px;
   }
 

@@ -6,4 +6,5 @@ coverage/
 .env
 .env*.local
 shots/
+raw-demo/
 *.tsbuildinfo
