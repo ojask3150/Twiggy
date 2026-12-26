@@ -40,8 +40,10 @@ def client():
 @pytest.fixture(autouse=True)
 def _clean_limits():
     agent_api._rate.clear()
+    agent_api._daily_counts.update({"day": None, "global": 0, "ips": {}})
     yield
     agent_api._rate.clear()
+    agent_api._daily_counts.update({"day": None, "global": 0, "ips": {}})
 
 
 def new_token(client, **profile) -> str:
@@ -457,8 +459,9 @@ def test_sse_error_event_provider_and_checkpointer_failures(client, monkeypatch)
     events = parse_sse(r.text)
     err_events = [e for e in events if e["type"] == "error"]
     assert len(err_events) == 1
-    assert err_events[0]["code"] == "provider_model_not_found"
+    assert err_events[0]["code"] == "provider_unavailable"
     assert "message" in err_events[0] and "hint" in err_events[0]
+    assert "model not found" not in json.dumps(err_events).lower()
     assert events[-1]["type"] == "token" and events[-1].get("done") is True
     assert "trouble" in "".join(e.get("delta", "") for e in events if e["type"] == "token").lower()
 
@@ -535,7 +538,7 @@ def test_all_providers_fail_sse_error_no_partial_cart_or_order(client, monkeypat
     }, headers=h)
     events = parse_sse(r.text)
     errs = [e for e in events if e["type"] == "error"]
-    assert errs and errs[0]["code"] in ("provider_model_not_found", "provider_rate_limited")
+    assert errs and errs[0]["code"] == "provider_unavailable"
     assert events[-1]["type"] == "token" and events[-1].get("done") is True
     # No cart mutation, preview, or order was attempted.
     assert not any(name in ("add_to_cart", "preview_order", "place_order") for name, _ in mcp.calls)
@@ -543,6 +546,70 @@ def test_all_providers_fail_sse_error_no_partial_cart_or_order(client, monkeypat
     assert state["cart"] == {} or state["cart"].get("items") == []
     assert state["pending_preview"] is None
     assert state["last_order_id"] is None
+
+
+def test_provider_quota_exhausted_friendly_error(client, monkeypatch):
+    token = new_token(client)
+    h = {"Authorization": f"Bearer {token}"}
+    provider_err = ProviderUnavailable("all failed", failures=[
+        ProviderError("gemini: HTTP 429", provider="gemini", status=429,
+                      body="quota exceeded", code="provider_rate_limited"),
+    ])
+    mcp, _ = make_order_mcp()
+    tracker = FakeMCP(handlers={"track_order": lambda args: ToolError("NOT_FOUND", "x", None)})
+    install_fakes(monkeypatch, ScriptedLLM([provider_err]), mcp, tracker_mcp=tracker)
+    r = client.post("/api/agent/chat", json={
+        "message": "order something spicy under 300", "session_id": "quota-1",
+    }, headers=h)
+    events = parse_sse(r.text)
+    errs = [e for e in events if e["type"] == "error"]
+    assert errs and errs[0]["code"] == "provider_quota_exhausted"
+    assert errs[0]["message"] == "Genie is resting, daily limit reached"
+    token_text = "".join(e.get("delta", "") for e in events if e["type"] == "token")
+    assert "Genie is resting, daily limit reached" in token_text
+    wire = json.dumps(events).lower()
+    assert "provider_rate_limited" not in wire
+    assert "quota exceeded" not in wire
+    assert "gemini" not in wire
+    assert "429" not in wire
+
+
+def test_daily_caps_per_ip_global_and_mcp_exempt(client, monkeypatch):
+    token = new_token(client)
+    h = {"Authorization": f"Bearer {token}"}
+    install_fakes(monkeypatch, ScriptedLLM([]), FakeMCP(), tracker_mcp=FakeMCP())
+
+    monkeypatch.setattr(agent_api, "DAILY_IP_CAP", 1)
+    monkeypatch.setattr(agent_api, "DAILY_GLOBAL_CAP", 10)
+    h1 = {**h, "X-Forwarded-For": "198.51.100.99, 203.0.113.1"}
+    assert client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-ip-1"},
+                       headers=h1).status_code == 200
+    r2 = client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-ip-2"},
+                     headers=h1)
+    assert r2.status_code == 429
+    assert r2.json()["error"]["code"] == "provider_quota_exhausted"
+    assert r2.json()["error"]["message"] == "Genie is resting, daily limit reached"
+    h2 = {**h, "X-Forwarded-For": "198.51.100.99, 203.0.113.2"}
+    assert client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-ip-3"},
+                       headers=h2).status_code == 200
+
+    # Global cap across different IPs.
+    agent_api._daily_counts.update({"day": None, "global": 0, "ips": {}})
+    monkeypatch.setattr(agent_api, "DAILY_IP_CAP", 10)
+    monkeypatch.setattr(agent_api, "DAILY_GLOBAL_CAP", 2)
+    assert client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-g-1"},
+                       headers={**h, "X-Forwarded-For": "203.0.113.3"}).status_code == 200
+    assert client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-g-2"},
+                       headers={**h, "X-Forwarded-For": "203.0.113.4"}).status_code == 200
+    rg = client.post("/api/agent/chat", json={"message": "hello", "session_id": "cap-g-3"},
+                     headers={**h, "X-Forwarded-For": "203.0.113.5"})
+    assert rg.status_code == 429 and rg.json()["error"]["code"] == "provider_quota_exhausted"
+
+    # /mcp never touches the chat daily counters.
+    before = json.loads(json.dumps(agent_api._daily_counts))
+    r_mcp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert r_mcp.status_code == 401
+    assert agent_api._daily_counts == before
 
 
 def test_cors_allows_vercel_origin_and_localhost(client):

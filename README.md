@@ -111,5 +111,9 @@ Dataset validator: `python scripts/validate_dataset.py` → green.
 - `docs/TRACE_FORMAT.md` — canonical agent trace/messages format.
 - `docs/dataset_notes.md`, `docs/intent_classification.md`, `docs/DATA_BRIEF.md`, `docs/EDGE_CASES.md`, `docs/PLAN.md`.
 
+## Limitations
+- Live-demo chat caps (`AGENT_DAILY_IP_CAP`, `AGENT_DAILY_GLOBAL_CAP`) are in-memory per process and reset when the Render service restarts; they are not shared across multiple workers.
+- Evals may hit provider daily quotas; 429-hit runs are recorded as infra failures separately from agent failures.
+
 ## Deploy notes
 `Dockerfile` and `render.yaml` are included. Render/Railway/Fly free web services can run `uvicorn app.main:app --host 0.0.0.0 --port $PORT` with root dir `backend`. SQLite on ephemeral disk re-seeds on boot; use a persistent disk or Postgres `DATABASE_URL` for durable carts/orders. Keep the instance warm during judging.

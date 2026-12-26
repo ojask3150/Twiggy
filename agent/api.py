@@ -42,6 +42,12 @@ RATE_WINDOW_SECONDS = float(os.environ.get("AGENT_RATE_WINDOW_SECONDS", "60"))
 MAX_MESSAGE_CHARS = int(os.environ.get("AGENT_MAX_MESSAGE_CHARS", "2000"))
 MAX_CONCURRENT_STREAMS = int(os.environ.get("AGENT_MAX_CONCURRENT_STREAMS", "3"))
 TRACK_POLL_SECONDS = float(os.environ.get("TRACK_POLL_SECONDS", "1.0"))
+DAILY_IP_CAP = int(os.environ.get("AGENT_DAILY_IP_CAP", "30"))
+DAILY_GLOBAL_CAP = int(os.environ.get("AGENT_DAILY_GLOBAL_CAP", "100"))
+QUOTA_ERROR_CODE = "provider_quota_exhausted"
+QUOTA_MESSAGE = "Genie is resting, daily limit reached"
+QUOTA_HINT = "Please try again tomorrow."
+PROVIDER_UNAVAILABLE_MESSAGE = "Genie is having trouble right now. Please try again shortly."
 
 DEFAULT_DEV_ORIGINS = [
     "http://localhost:3000",
@@ -110,7 +116,38 @@ async def agent_lifespan(app):
 # --- auth / limits ---------------------------------------------------------
 
 _rate: dict[str, deque] = defaultdict(deque)
+# shortcut: in-memory daily caps reset on restart and are per process;
+# move to Postgres/Redis if the service ever runs multiple workers.
+_daily_counts: dict = {"day": None, "global": 0, "ips": {}}
 _active_turns = 0
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    if forwarded.strip():
+        # Rightmost entry is appended by the nearest trusted proxy (Render);
+        # earlier entries can be client-supplied.
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _today_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _check_daily_caps(ip: str) -> None:
+    today = _today_utc()
+    if _daily_counts.get("day") != today:
+        _daily_counts.clear()
+        _daily_counts.update({"day": today, "global": 0, "ips": {}})
+    ip_count = int(_daily_counts["ips"].get(ip, 0))
+    if ((DAILY_GLOBAL_CAP > 0 and _daily_counts["global"] >= DAILY_GLOBAL_CAP)
+            or (DAILY_IP_CAP > 0 and ip_count >= DAILY_IP_CAP)):
+        raise err(QUOTA_ERROR_CODE, QUOTA_MESSAGE, QUOTA_HINT)
+    _daily_counts["global"] += 1
+    _daily_counts["ips"][ip] = ip_count + 1
 
 
 def _token_key(token: str) -> str:
@@ -339,10 +376,21 @@ async def _run_turn_task(runtime: SessionRuntime, token: str, user_id: int,
                 "agent turn error session=%s user=%s code=%s error=%s",
                 runtime.session_id, user_id, code, result.error,
             )
+            if code == "provider_rate_limited":
+                err_code, err_message, err_hint = QUOTA_ERROR_CODE, QUOTA_MESSAGE, QUOTA_HINT
+                result.final_text = QUOTA_MESSAGE
+            elif str(code).startswith("provider_"):
+                err_code = "provider_unavailable"
+                err_message = PROVIDER_UNAVAILABLE_MESSAGE
+                err_hint = "Please try again in a moment."
+            else:
+                err_code = code
+                err_message = "Sorry, I'm having trouble reaching the assistant service right now."
+                err_hint = "Please try again in a moment."
             runtime.emit({
-                "type": "error", "code": code,
-                "message": "Sorry, I'm having trouble reaching the assistant service right now.",
-                "hint": "Please try again in a moment.",
+                "type": "error", "code": err_code,
+                "message": err_message,
+                "hint": err_hint,
             })
         turn = result.messages[0]["turn"] if result.messages else 0
         message_id = f"msg_{turn}"
@@ -453,6 +501,7 @@ async def chat(request: Request):
     session_id = _validate_session_id(body.get("session_id"))
     if _active_turns >= MAX_CONCURRENT_STREAMS:
         raise err("RATE_LIMITED", "Too many concurrent agent streams", "Retry shortly")
+    _check_daily_caps(_client_ip(request))
     runtime = _get_runtime(user_id, session_id)
     if runtime.current_task is not None and not runtime.current_task.done():
         raise err("RATE_LIMITED", "A turn is already running for this session", "Wait or reconnect")
