@@ -30,8 +30,11 @@ export function TopBar({ profile, cartCount, onCartClick, onNewChat, onExit }: T
           className="cart-btn"
           onClick={onCartClick}
           aria-label={`Open cart, ${cartCount} item${cartCount === 1 ? "" : "s"}`}
+          aria-controls="side-panel"
+          title="Cart"
         >
           <CartIcon width={21} height={21} />
+          <span className="cart-btn-label">Cart</span>
           <span className="cart-badge" aria-hidden="true">
             {cartCount}
           </span>

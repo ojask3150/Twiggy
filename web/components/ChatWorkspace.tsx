@@ -75,6 +75,7 @@ export function ChatWorkspace() {
   const [shieldToast, setShieldToast] = useState<SafetyLogEntry | null>(null);
   const [liveNode, setLiveNode] = useState<GraphNodeId>("router");
   const [liveVisited, setLiveVisited] = useState<GraphNodeId[]>(["router"]);
+  const [sideOpen, setSideOpen] = useState(false);
 
   const messages = session.messages;
   const cart = session.cart;
@@ -498,11 +499,15 @@ export function ChatWorkspace() {
   }
 
   function handleCartClick() {
-    const panel = document.getElementById("cart-panel");
-    if (!panel) return;
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
-    document.getElementById("cart-title")?.focus({ preventScroll: true });
+    if (typeof window !== "undefined" && window.matchMedia("(min-width: 1280px)").matches) {
+      const panel = document.getElementById("cart-panel");
+      if (!panel) return;
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      document.getElementById("cart-title")?.focus({ preventScroll: true });
+      return;
+    }
+    setSideOpen(true);
   }
 
   async function handleNewChat() {
@@ -516,6 +521,7 @@ export function ChatWorkspace() {
     clearSlowTimer();
     setSlow(false);
     setIsStreaming(false);
+    setSideOpen(false);
     confirmationSeqRef.current = 0;
     cursorRef.current = 0;
     orderStatusRef.current = new Map();
@@ -548,6 +554,7 @@ export function ChatWorkspace() {
     stopFollowStream();
     streamingRef.current = false;
     clearSlowTimer();
+    setSideOpen(false);
     clearAuth();
     router.replace("/");
   }
@@ -588,9 +595,17 @@ export function ChatWorkspace() {
         onExit={handleExit}
       />
       <SafetyToast entry={shieldToast} onDismiss={() => setShieldToast(null)} />
+      {sideOpen ? (
+        <button
+          type="button"
+          className="side-drawer-backdrop"
+          onClick={() => setSideOpen(false)}
+          aria-label="Close cart and profile"
+        />
+      ) : null}
       <main className="chat-layout" id="main-content">
         <section className="chat-panel" aria-labelledby="chat-title">
-          <div className="chat-head">
+          <div className={`chat-head${messages.length > 0 ? " is-compact" : ""}`}>
             <div>
               <p className="eyebrow">Live chat</p>
               <h1 id="chat-title">What are you hungry for?</h1>
@@ -636,6 +651,8 @@ export function ChatWorkspace() {
           safetyLog={safetyLog}
           liveNode={liveNode}
           liveVisited={liveVisited}
+          drawerOpen={sideOpen}
+          onClose={() => setSideOpen(false)}
         />
       </main>
     </div>

@@ -1,0 +1,700 @@
+/* F7: viewport-fit chat layout, compact composer, card carousels, cart drawer */
+
+.chat-shell {
+  height: 100dvh;
+  min-height: 0;
+  max-width: 1680px;
+  overflow: hidden;
+  padding: 10px clamp(12px, 2vw, 24px) 14px;
+}
+
+.chat-shell .topbar {
+  flex: none;
+  padding: 4px 2px 10px;
+}
+
+.chat-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.chat-panel {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+}
+
+.chat-head {
+  flex: none;
+  padding: 16px 20px 12px;
+}
+
+.chat-head > div:first-child {
+  min-width: 0;
+}
+
+.chat-head.is-compact {
+  align-items: center;
+  padding: 9px 18px;
+}
+
+.chat-head.is-compact .eyebrow,
+.chat-head.is-compact .chat-sub {
+  display: none;
+}
+
+.chat-head.is-compact h1 {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 0.98rem;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.chat-head.is-compact .chat-head-badges {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-head.is-compact .chat-badge,
+.chat-head.is-compact .restore-badge {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 0.58rem;
+}
+
+.messages {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  gap: 14px;
+  padding: 14px 20px 18px;
+}
+
+.messages > *,
+.message,
+.result-shelf,
+.shelf-section,
+.confirm-card,
+.tracker-card,
+.trace-panel {
+  flex: 0 0 auto;
+}
+
+.message.assistant {
+  width: 100%;
+  max-width: 100%;
+}
+
+.message.assistant .bubble {
+  max-width: min(78%, 700px);
+}
+
+.message.user {
+  max-width: 78%;
+}
+
+/* Composer: compact row with quick replies only while empty */
+
+.composer-wrap {
+  flex: none;
+  padding: 8px 14px 10px;
+  border-top: 2px solid var(--ink);
+  background: var(--surface);
+}
+
+.quick-replies {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  gap: 6px;
+  padding: 0 2px 8px;
+  scrollbar-width: none;
+}
+
+.quick-replies::-webkit-scrollbar {
+  display: none;
+}
+
+.quick-reply {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.composer {
+  position: relative;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 24px;
+}
+
+.composer:focus-within::after {
+  position: absolute;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 6;
+  padding: 4px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--lime);
+  font-family: var(--font-display);
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  content: attr(data-hint);
+}
+
+.composer:not([data-hint])::after {
+  display: none;
+}
+
+.composer-input {
+  max-height: 120px;
+  padding: 8px 0;
+}
+
+.composer .voice-controls {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-top: 0;
+}
+
+.composer .voice-group {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.composer .voice-btn {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 8px;
+  font-size: 0.54rem;
+}
+
+.composer .voice-mic {
+  padding: 0 3px;
+}
+
+.composer .voice-mic > span:not(.voice-orb),
+.composer .voice-tts > span,
+.composer .voice-stop > span {
+  display: none;
+}
+
+.composer .voice-orb {
+  width: 26px;
+  height: 26px;
+}
+
+.composer .voice-orb-core {
+  width: 9px;
+  height: 9px;
+}
+
+.composer .voice-lang {
+  min-width: 44px;
+  padding: 0 6px;
+}
+
+.composer .voice-tts,
+.composer .voice-stop {
+  width: 36px;
+  padding: 0;
+}
+
+.composer .voice-unsupported {
+  display: none;
+}
+
+.composer .voice-status {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 7;
+  max-width: 260px;
+  padding: 4px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: var(--ink);
+  font-size: 0.64rem;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.send-btn {
+  flex: none;
+  width: 42px;
+  height: 42px;
+}
+
+.composer-meta {
+  justify-content: flex-end;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+/* Card carousels */
+
+.result-shelf {
+  gap: 12px;
+}
+
+.shelf-section {
+  gap: 8px;
+}
+
+.shelf-head {
+  align-items: center;
+  min-height: 28px;
+  padding: 0 2px;
+}
+
+.card-carousel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.carousel-viewport {
+  overflow-x: auto;
+  overflow-y: visible;
+  margin: 0 -4px;
+  padding: 4px 4px 8px;
+  scroll-padding-left: 2px;
+  scroll-snap-type: x mandatory;
+  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: thin;
+}
+
+.carousel-viewport:focus-visible {
+  border-radius: 18px;
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.carousel-track {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  width: max-content;
+  padding: 0 2px;
+}
+
+.carousel-slide {
+  display: flex;
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+.carousel-slide-restaurant {
+  width: clamp(250px, 76vw, 310px);
+}
+
+.carousel-slide-dish {
+  width: clamp(220px, 66vw, 260px);
+}
+
+.carousel-slide > * {
+  width: 100%;
+  height: 100%;
+}
+
+.carousel-slide .restaurant-card,
+.carousel-slide .dish-card {
+  height: 100%;
+}
+
+.carousel-slide-restaurant .restaurant-media {
+  aspect-ratio: 16 / 7;
+}
+
+.carousel-slide-restaurant .restaurant-body {
+  gap: 7px;
+  padding: 12px;
+}
+
+.carousel-slide-restaurant .mini-dish-list {
+  gap: 6px;
+}
+
+.carousel-slide-restaurant .mini-dish {
+  gap: 7px;
+  padding: 5px;
+}
+
+.carousel-slide-restaurant .mini-dish:nth-child(n + 2) {
+  display: none;
+}
+
+.carousel-slide-restaurant .mini-dish-image {
+  width: 44px;
+  height: 44px;
+}
+
+.carousel-slide-restaurant .restaurant-menu-btn {
+  min-height: 40px;
+}
+
+.carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.carousel-arrow {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: var(--ink);
+}
+
+.carousel-arrow:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--lime);
+}
+
+.carousel-arrow:disabled {
+  opacity: 0.35;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.carousel-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 72%;
+}
+
+.carousel-dot {
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border: 1.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.carousel-dot.is-active {
+  background: var(--lime);
+  transform: scale(1.25);
+}
+
+/* Confirmation and tracker never clip inside a scroll box */
+
+.confirm-card {
+  max-width: min(100%, 760px);
+  max-height: none;
+  overflow: visible;
+}
+
+.tracker-card {
+  max-width: min(100%, 760px);
+  padding: 14px;
+  gap: 8px;
+}
+
+.tracker-route {
+  max-width: 400px;
+}
+
+/* Cart drawer + topbar cart button */
+
+.cart-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+}
+
+.cart-btn-label {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.cart-badge {
+  top: -6px;
+  right: -6px;
+}
+
+.side-drawer-head,
+.side-drawer-backdrop {
+  display: none;
+}
+
+/* Desktop: narrower right panel, chat column fills height */
+
+@media (min-width: 1280px) {
+  .chat-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .side-stack {
+    position: static;
+    height: 100%;
+    max-height: 100%;
+    overflow-y: auto;
+    padding-right: 4px;
+    pointer-events: auto;
+    transform: none;
+    visibility: visible;
+  }
+}
+
+/* Below 1280px: side panel becomes a cart drawer */
+
+@media (max-width: 1279px) {
+  .chat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .side-stack {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    width: min(360px, 92vw);
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: 14px;
+    overflow-y: auto;
+    border-left: 2px solid var(--ink);
+    background: var(--bg);
+    box-shadow: -8px 0 0 rgba(23, 20, 18, 0.18);
+    pointer-events: none;
+    transform: translateX(105%);
+    transition:
+      transform 0.22s var(--ease),
+      visibility 0.22s;
+    visibility: hidden;
+  }
+
+  .side-stack.is-open {
+    pointer-events: auto;
+    transform: none;
+    visibility: visible;
+  }
+
+  .side-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .side-drawer-close {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1.5px solid var(--ink);
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: 2px 2px 0 var(--ink);
+    font-family: var(--font-display);
+    font-size: 0.6rem;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  .side-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: rgba(23, 20, 18, 0.48);
+  }
+}
+
+@media (max-width: 680px) {
+  .chat-shell {
+    padding: 8px 8px 10px;
+  }
+
+  .chat-shell .topbar {
+    padding: 2px 0 8px;
+  }
+
+  .chat-panel {
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    border-radius: 26px;
+  }
+
+  .chat-head {
+    padding: 12px 14px 10px;
+  }
+
+  .chat-head.is-compact {
+    padding: 8px 12px;
+  }
+
+  .chat-head.is-compact h1 {
+    font-size: 0.82rem;
+  }
+
+  .messages {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .message.assistant .bubble {
+    max-width: 100%;
+  }
+
+  .message.user {
+    max-width: 92%;
+  }
+
+  .composer-wrap {
+    padding: 6px 8px 8px;
+  }
+
+  .composer {
+    padding: 5px 5px 5px 11px;
+  }
+
+  .composer-input {
+    font-size: 0.92rem;
+  }
+
+  .composer .voice-btn {
+    height: 34px;
+    min-height: 34px;
+  }
+
+  .composer .voice-orb {
+    width: 24px;
+    height: 24px;
+  }
+
+  .composer .voice-lang {
+    min-width: 42px;
+    font-size: 0.5rem;
+  }
+
+  .tracker-card {
+    padding: 10px;
+    gap: 6px;
+  }
+
+  .tracker-route {
+    max-width: 300px;
+  }
+
+  .tracker-steps {
+    gap: 5px;
+  }
+
+  .tracker-step {
+    gap: 6px;
+  }
+
+  .tracker-step:not(:last-child)::after {
+    top: 20px;
+    bottom: -7px;
+  }
+
+  .tracker-note {
+    font-size: 0.7rem;
+    line-height: 1.35;
+  }
+
+  .send-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .cart-btn {
+    width: 44px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .cart-btn-label {
+    display: none;
+  }
+
+  .carousel-slide-restaurant {
+    width: min(78vw, 290px);
+  }
+
+  .carousel-slide-dish {
+    width: min(68vw, 240px);
+  }
+
+  .confirm-card {
+    max-width: 100%;
+    padding: 16px;
+    border-radius: 24px;
+  }
+}
+
+html.reduce-effects .side-stack,
+html.reduce-effects .carousel-viewport,
+html.reduce-effects .carousel-dot {
+  transition: none;
+}
+
+html.reduce-effects .carousel-viewport {
+  scroll-behavior: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-stack,
+  .carousel-viewport,
+  .carousel-dot {
+    transition: none;
+  }
+
+  .carousel-viewport {
+    scroll-behavior: auto;
+  }
+}

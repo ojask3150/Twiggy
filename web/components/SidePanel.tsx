@@ -17,6 +17,8 @@ interface SidePanelProps {
   safetyLog?: SafetyLogEntry[];
   liveNode?: GraphNodeId | null;
   liveVisited?: GraphNodeId[];
+  drawerOpen?: boolean;
+  onClose?: () => void;
 }
 
 export function SidePanel({
@@ -25,12 +27,29 @@ export function SidePanel({
   safetyLog = [],
   liveNode = null,
   liveVisited = [],
+  drawerOpen = false,
+  onClose,
 }: SidePanelProps) {
   const allergens = profile.allergens ?? [];
   const tableName = profile.name?.trim() || "Guest";
 
   return (
-    <aside className="side-stack" aria-label="Your order desk">
+    <aside
+      id="side-panel"
+      className={`side-stack${drawerOpen ? " is-open" : ""}`}
+      aria-label="Your order desk"
+    >
+      <div className="side-drawer-head">
+        <span>Cart &amp; profile</span>
+        <button
+          type="button"
+          className="side-drawer-close"
+          onClick={onClose}
+          aria-label="Close cart and profile"
+        >
+          Close
+        </button>
+      </div>
       <CartPanel cart={cart} />
 
       <section className="side-card" aria-labelledby="prefs-title">

@@ -109,17 +109,23 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
-      <QuickReplies
-        replies={quickReplies}
-        disabled={disabled}
-        onSend={(message) => {
-          if (disabled) return;
-          valueRef.current = "";
-          setValue("");
-          onSend(message);
-        }}
-      />
-      <form className="composer" onSubmit={handleSubmit}>
+      {value.trim().length === 0 ? (
+        <QuickReplies
+          replies={quickReplies}
+          disabled={disabled}
+          onSend={(message) => {
+            if (disabled) return;
+            valueRef.current = "";
+            setValue("");
+            onSend(message);
+          }}
+        />
+      ) : null}
+      <form
+        className="composer"
+        onSubmit={handleSubmit}
+        data-hint={disabled ? undefined : "Enter to send · Shift + Enter for a new line"}
+      >
         <label htmlFor="composer-input" className="sr-only">
           Message Genie
         </label>
@@ -128,7 +134,7 @@ export function Composer({
           id="composer-input"
           name="message"
           className="composer-input"
-          placeholder={disabled ? "Genie is replying..." : "Say what you feel like eating..."}
+          placeholder={disabled ? "Genie is replying..." : "Say what you feel like..."}
           value={value}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={handleKeyDown}
@@ -136,6 +142,18 @@ export function Composer({
           maxLength={MAX_MESSAGE_CHARS}
           disabled={disabled}
           autoComplete="off"
+          title={disabled ? "Genie is replying..." : "Enter to send · Shift + Enter for a new line"}
+          aria-describedby="composer-keyboard-hint"
+        />
+        <VoiceControls
+          disabled={disabled}
+          pendingConfirmation={pendingConfirmation}
+          isStreaming={isStreaming}
+          getValue={getVoiceValue}
+          setValue={setVoiceValue}
+          onAutoSend={autoSendVoice}
+          onFocusComposer={focusComposer}
+          replyToSpeak={replyToSpeak}
         />
         <button
           type="submit"
@@ -146,26 +164,16 @@ export function Composer({
           <ArrowUpIcon width={22} height={22} />
         </button>
       </form>
-      <VoiceControls
-        disabled={disabled}
-        pendingConfirmation={pendingConfirmation}
-        isStreaming={isStreaming}
-        getValue={getVoiceValue}
-        setValue={setVoiceValue}
-        onAutoSend={autoSendVoice}
-        onFocusComposer={focusComposer}
-        replyToSpeak={replyToSpeak}
-      />
-      <div className="composer-meta">
-        <span className="composer-hint">
-          {disabled ? "Genie is replying..." : "Enter to send · Shift + Enter for a new line"}
-        </span>
-        {value.length > 1800 ? (
+      <span id="composer-keyboard-hint" className="sr-only">
+        Enter to send, Shift plus Enter for a new line.
+      </span>
+      {value.length > 1800 ? (
+        <div className="composer-meta">
           <span className="char-count">
             {value.length} / {MAX_MESSAGE_CHARS}
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

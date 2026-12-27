@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
+import { CardCarousel, type CarouselItem } from "@/components/CardCarousel";
 import { DishCard } from "@/components/DishCard";
 import { RestaurantCard } from "@/components/RestaurantCard";
 import type { TurnResults } from "@/lib/types";
@@ -11,19 +12,38 @@ interface ResultShelfProps {
   onSendMessage: (text: string) => void;
 }
 
-const MENU_PREVIEW_COUNT = 4;
-
 export function ResultShelf({ results, disabled = false, onSendMessage }: ResultShelfProps) {
-  const [showAll, setShowAll] = useState(false);
   const id = useId();
   const restaurantHeadingId = `${id}-restaurants`;
   const menuHeadingId = `${id}-menu`;
   const restaurants = results.restaurants ?? [];
   const menu = results.menu ?? null;
   const menuDishes = menu?.dishes ?? [];
-  const visibleDishes = showAll ? menuDishes : menuDishes.slice(0, MENU_PREVIEW_COUNT);
 
   if (restaurants.length === 0 && menuDishes.length === 0) return null;
+
+  const restaurantItems: CarouselItem[] = restaurants.map((restaurant) => ({
+    key: restaurant.id,
+    content: (
+      <RestaurantCard
+        restaurant={restaurant}
+        disabled={disabled}
+        onSendMessage={onSendMessage}
+      />
+    ),
+  }));
+
+  const dishItems: CarouselItem[] = menuDishes.map((dish) => ({
+    key: dish.id,
+    content: (
+      <DishCard
+        dish={dish}
+        cuisine={menu?.restaurant?.cuisine}
+        disabled={disabled}
+        onSendMessage={onSendMessage}
+      />
+    ),
+  }));
 
   return (
     <div className="result-shelf">
@@ -37,16 +57,11 @@ export function ResultShelf({ results, disabled = false, onSendMessage }: Result
               <span className="shelf-count">{results.restaurantsTotal} found</span>
             ) : null}
           </div>
-          <div className="restaurant-grid">
-            {restaurants.map((restaurant) => (
-              <RestaurantCard
-                key={restaurant.id}
-                restaurant={restaurant}
-                disabled={disabled}
-                onSendMessage={onSendMessage}
-              />
-            ))}
-          </div>
+          <CardCarousel
+            label="Restaurants that fit"
+            items={restaurantItems}
+            slideClassName="carousel-slide-restaurant"
+          />
           {results.restaurantsHint ? (
             <p className="shelf-hint">{results.restaurantsHint}</p>
           ) : null}
@@ -63,28 +78,11 @@ export function ResultShelf({ results, disabled = false, onSendMessage }: Result
               {menu?.count ?? menuDishes.length} dish{(menu?.count ?? menuDishes.length) === 1 ? "" : "es"}
             </span>
           </div>
-          <div className="dish-grid">
-            {visibleDishes.map((dish) => (
-              <DishCard
-                key={dish.id}
-                dish={dish}
-                cuisine={menu?.restaurant?.cuisine}
-                disabled={disabled}
-                onSendMessage={onSendMessage}
-              />
-            ))}
-          </div>
-          {menuDishes.length > MENU_PREVIEW_COUNT ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-small shelf-more"
-              onClick={() => setShowAll((current) => !current)}
-            >
-              {showAll
-                ? "Show fewer dishes"
-                : `Show all ${menuDishes.length} dishes`}
-            </button>
-          ) : null}
+          <CardCarousel
+            label="Menu dishes"
+            items={dishItems}
+            slideClassName="carousel-slide-dish"
+          />
         </section>
       ) : null}
     </div>
