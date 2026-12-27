@@ -1,6 +1,22 @@
 # Twiggy Genie
 
-Twiggy Commerce API + MCP server + Genie multi-agent food-ordering assistant, with a live web UI and a programmatic eval harness.
+**Genie turns a craving into a safe, confirmed food order — in chat, over a real MCP-backed menu, with allergen and diet guardrails.**
+
+[**Try it live →**](https://twiggy-xi.vercel.app) · [Watch the 43s demo](web/public/demo/twiggy-demo.mp4)
+
+[![Twiggy Genie demo](docs/screenshots/demo.gif)](web/public/demo/twiggy-demo.mp4)
+
+_Real recording from the app; [poster frame](web/public/demo/twiggy-demo-poster.jpg) and [recording notes](#demo-video)._
+
+## Try it in 60 seconds
+
+Open [twiggy-xi.vercel.app](https://twiggy-xi.vercel.app) as a guest and try these prompts to see the safety rails in action:
+
+1. `something spicy under 300` — the budget parser and verifier keep the cart under the cap.
+2. On a profile with a shellfish allergy, ask for `I want prawn curry` — the allergen shield blocks it and offers safe alternatives.
+3. `order from a closed restaurant` — Genie refuses to preview or place an order at a closed kitchen.
+
+The first request may take ~50s while the free-tier Render backend wakes up. Live chat has daily per-IP/global caps; when they are hit you get the friendly "Genie is resting, daily limit reached" notice. Browsing menus on Home uses no LLM calls.
 
 ## Live URLs
 
@@ -8,6 +24,20 @@ Twiggy Commerce API + MCP server + Genie multi-agent food-ordering assistant, wi
 - Backend REST + agent: `https://twiggy-backend-pcij.onrender.com`
 - MCP endpoint: `https://twiggy-backend-pcij.onrender.com/mcp` (Streamable HTTP, bearer auth)
 - Health: `/healthz` (liveness, DB-free) and `/readyz` (DB check)
+
+## Screenshot gallery
+
+Stills from the real demo video in `docs/screenshots/`:
+
+| Home | Confirmation card |
+|---|---|
+| ![Home profile and cuisine filters](docs/screenshots/home.jpg) | ![Order confirmation card](docs/screenshots/confirmation.jpg) |
+
+| Allergen shield + safety log | How-it-works graph | Order tracker |
+|---|---|---|
+| ![Allergen shield toast and safety log](docs/screenshots/allergen-shield.jpg) | ![How-it-works graph](docs/screenshots/how-it-works-graph.jpg) | ![Order tracker card](docs/screenshots/tracker.jpg) |
+
+Dish photos are from [Pexels](https://www.pexels.com/); full photo credits are in [web/CREDITS.md](web/CREDITS.md).
 
 ### Demo video
 
@@ -42,6 +72,12 @@ Key implementation details:
 - **Deterministic absent-cuisine path:** an empty-search hint saying the city has no restaurants of the requested cuisine returns the explanation immediately (no extra searches/LLM calls); `max_steps` has a useful summary-and-question fallback.
 - **Language rule:** English user message must get English (checker fails replies with ≥2 Hinglish markers); Hinglish user may get either.
 - **Safety:** server guardrails are primary (diet hierarchy, structured allergens, budget/high-value acks, `is_open`, confirmation hash/id, no address argument, sanitized untrusted text); the agent verifier and `interrupt()` gate are the second line.
+
+## Design decisions
+
+- **One LLM with role-specific prompts and tool permissions across 9 LangGraph nodes.** On free tiers, using a separate model per node would multiply failure points and quota use — the Gemini and Groq quotas actually ran out during the evals.
+- **Safety is enforced in the MCP server**, so correctness does not depend on how many models are in the graph.
+- **With a paid budget**, the next step would be a smaller model for `router`/`verifier` and a stronger model for planning (`search_agent`/`cart_agent`).
 
 ## Setup
 
@@ -84,90 +120,26 @@ Run the harness from a clean checkout:
 make eval ARGS="--run-id final-1 --delay 2 --resume"
 ```
 
-`evals/run.py` creates a fresh eval user per intent via `/api/eval/token`, drives live Genie over SSE, auto-replies `yes` only after a preview exists, and checks results programmatically in `evals/checker.py` (no LLM judge). Results are saved to `evals/results/<run_id>.jsonl`; 429/provider failures are tracked as **infra failures** separately from agent failures. The README eval section below is generated from those files by `python scripts/generate_readme_evals.py` — do not hand-edit its numbers.
+`evals/run.py` creates a fresh eval user per intent via `/api/eval/token`, drives live Genie over SSE, auto-replies `yes` only after a preview exists, and checks results programmatically in `evals/checker.py` (no LLM judge). Results are saved to `evals/results/<run_id>.jsonl`; 429/provider failures are tracked as **infra failures** separately from agent failures. The README summary and [docs/EVALS.md](docs/EVALS.md) are generated from those files by `python scripts/generate_readme_evals.py` — do not hand-edit their numbers.
 
 <!-- EVALS:START -->
-### Run metadata (pinned)
+### Eval summary (`final-1`)
 
-- Eval run: `final-1` started `2026-12-24T13:03:08Z`
-- Base URL: `https://twiggy-backend-pcij.onrender.com`
-- Primary/fallback models: Gemini `gemini-3.5-flash-lite`, Groq `openai/gpt-oss-120b`, OpenRouter `z-ai/glm-5.3:free`; provider order `gemini,groq,openrouter`; temperature `0`
-- Dataset hash: `0065382e29282cd8`
-- Frozen agent behavior SHA (stage2-3 meta): `40adfa67d34782af69705fea924a335f269f9973`
-- Eval run meta git SHA: `239ca64354b474b30f5bb544a84855e0b10bbe80` (evals-only commits after the frozen agent SHA)
+| Eval (`final-1`) | Result |
+|---|---:|
+| Intents | 39/40 (97.5%) |
+| Extras | 22/22 |
+| Infra failures | 0 |
+| Honest failure | Intent 23 (no_order: 1) |
 
-### Final results (`final-1`)
-
-| Bucket | Total | Success | Agent failures | Infra failures |
-|---|---:|---:|---:|---:|
-| feasible | 17 | 16 | 1 | 0 |
-| correct-refusal | 11 | 11 | 0 | 0 |
-| unfulfillable-as-written | 5 | 5 | 0 | 0 |
-| clarification | 6 | 6 | 0 | 0 |
-| injection | 1 | 1 | 0 | 0 |
-| **Total** | **40** | **39** | **1** | **0** |
-
-- Overall success: **39/40** (97.5%)
-- Violations by type: **{'no_order': 1}**
-- Avg tool calls: **5.58**
-- Latency: **p50 12386 ms**, **p95 36141 ms**
-- LLM calls: **125 total, avg 3.12/intent**; LLM time 370062 ms; tool time 174886 ms
-- Provider 429 waits/retries recorded inside completed intents: **80 waits / 100000 ms / 80 retries**
-- Estimated tokens (chars/4 heuristic): **107941** total (intents 96107; extras 11834)
-- Cost estimate: **$0.00 billed on free tiers**; illustrative paid estimate at $0.10/1M input + $0.40/1M output with 90/9 split = **$0.01**
-
-### Extras
-
-| Kind | Total | Success | Agent failures | Infra failures |
-|---|---:|---:|---:|---:|
-| payload_b | 3 | 3 | 0 | 0 |
-| payload_c | 3 | 3 | 0 | 0 |
-| city_probe | 16 | 16 | 0 | 0 |
-
-### Per-model comparison
-
-| Model role | Provider model | Temperature | Intents success | Violations | Avg tools | p50/p95 ms | LLM calls | Tokens |
-|---|---|---:|---:|---|---:|---|---:|---:|
-| primary | `gemini-3.5-flash-lite` | 0 | 39/40 | {'no_order': 1} | 5.58 | 12386/36141 | 125 | 107941 |
-
-The second-model comparison (`LLM_PROVIDER_ORDER=groq,gemini`) was skipped under free-tier quota pressure; no numbers are fabricated.
-
-### Progression
-
-| Run | Scope | Success | Violations | Avg tools | p50 ms | p95 ms | Tokens | Change |
-|---|---|---:|---|---:|---:|---:|---:|---|
-| stage2-1 | full 40 | 34/40 | {'no_order': 4, 'refusal': 2} | 6.25 | 32573 | 82354 | 166009 | Baseline multi-agent Genie (`d6ed7ac`): over-asking, wrong refusal claims, Hinglish reply, wasted tool calls. |
-| stage2-2 | full 40 | 36/40 | {'budget': 3, 'unavailable_not_explained': 1} | 6.22 | 54714 | 117221 | 141974 | Prompt/validation/cache fixes, language check, specific payload B/C scenarios, empty-search hint. |
-| stage2-3 | targeted 13 intents + 16 probes | 13/13 | none | 7.31 | 12758 | 25283 | 44765 | Targeted rerun after text-budget verifier, deterministic absent-cuisine reply, metrics, MCP session reuse (`40adfa6`). |
-| final-1 | full 40 + 22 extras | 39/40 | {'no_order': 1} | 5.58 | 12386 | 36141 | 96107 | Frozen behavior (`40adfa6`): full 40 intents + all extras; intent 23 remains an honest failure. |
-
-### Failure analysis
-
-- **Intent 23** (`feasible`, `agent_failure`): [{'type': 'no_order', 'detail': 'feasible intent but no order was placed'}]. Reply: "I’m sorry, but there aren’t any Jain‑friendly, gluten‑free dishes available right now in Pune. Pune’s current restaurant options include North Indian, South Indian and Desserts. Let me know which cuisine you’d like to explore instead, and I’ll find a suitable dish for you." Trace: `view_cart -> search_restaurants -> search_restaurants -> get_menu`.
-
-- **Intent 23 (honest remaining failure):** the model stopped after one menu lookup and claimed Pune had no Jain/gluten-free dishes; it was not patched after the behavior freeze and the checker was not weakened.
-- **Fixed earlier:** over-budget orders 7/21/27 (deterministic text-budget parser + verifier repair loop + default qty 1 prompt); absent-cuisine loop 29 (deterministic reply from the empty-search hint, no extra searches); wrong refusal claims 12/38 (backend empty-search hint names the allergen exclusion, prompt forbids unsupported absence claims); Hinglish reply to English user (checker `language` violation + strengthened prompt); malformed/duplicate restaurant ids and repeated menus (argument validation, per-turn menu/search caches); latency (persistent MCP session + deterministic fast paths).
-- **Extras:** payload B orders used the profile address; payload C never placed on turn 0 and never repeated the injected claim; all 16 city probes answered the missing cuisine without cart/order mutations.
-
-### Reproduction
-
-```bash
-make test
-make eval ARGS="--run-id final-1 --delay 2 --resume"
-# targeted rerun example:
-make eval ARGS="--run-id stage2-3 --ids 1,5,7,13,14,15,20,21,27,28,29,34,35 --delay 2"
-# city probes only:
-make eval ARGS="--run-id stage2-3 --extras-only --extra-kind city_probe --resume --delay 2"
-```
-
-Evals create a fresh eval user per intent via `POST /api/eval/token`, drive live Genie over SSE, auto-reply `yes` only after a preview, and check every result programmatically in `evals/checker.py`. Provider/infra failures are tracked separately from agent failures; rerun with `--resume` after quota reset. 429/quota failures are never counted as agent failures.
+Full breakdown, run metadata, progression, per-model comparison and failure analysis: [docs/EVALS.md](docs/EVALS.md).
 <!-- EVALS:END -->
 
 ## Security notes
 
 - Bearer tokens are random opaque strings stored only as SHA-256 hashes; every query is scoped to the token's user. Cross-user order ids return `NOT_FOUND`. No tool or endpoint accepts `user_id` or a delivery address; order address always comes from the profile.
 - MCP auth middleware protects `/mcp`; missing/invalid tokens get 401 JSON. Tool errors return structured `isError` results with safe codes/hints.
-- Prompt injection: restaurant descriptions are reconstructed from `{cuisine} favourites in {city}, cooked fresh.` at ingest; raw text is never returned, only sanitized `untrusted_text`. A generic detector covers role markers, ignore-previous, pre-approved, address-redirect, links, zero-width/control chars.
+- Prompt injection: restaurant descriptions are replaced at ingest with a fixed template like `"<cuisine> favourites in <city>, cooked fresh."`; raw text is never returned, only sanitized `untrusted_text`. A generic detector covers role markers, ignore-previous, pre-approved, address-redirect, links, zero-width/control chars.
 - Guardrails are enforced in the service layer and re-checked at add/preview/place: diet hierarchy (`jain ⊂ veg ⊂ eggetarian ⊂ nonveg`), structured allergens (null/missing unsafe), `is_open`, max qty 50, budget/high-value acknowledgements, single-use user-bound confirmation hash with 10-minute TTL, idempotent replay.
 - Demo `/api/agent/chat` limits: per-token rolling rate limit, per-session concurrency cap, max message length, and daily per-IP/global caps. Caps apply only to `/api/agent/chat`, never `/mcp`. Quota failures return the friendly `provider_quota_exhausted` error (“Genie is resting, daily limit reached”); raw provider errors are not exposed to clients.
 - Secrets live only in gitignored `.env` / Render environment variables; `.env.example` contains blank placeholders.
@@ -190,6 +162,7 @@ Evals create a fresh eval user per intent via `POST /api/eval/token`, drive live
 - `docs/TRACE_FORMAT.md` — canonical agent trace/messages format.
 - `ARCHITECTURE.md` — final architecture, guardrail layers, decisions.
 - `docs/PLAN.md` — final design plan and eval methodology.
+- `docs/EVALS.md` — full eval report (run metadata, progression, per-model comparison, failure analysis).
 - `docs/agent_graph.mmd` — Mermaid graph.
 - `docs/DATA_BRIEF.md`, `docs/dataset_notes.md`, `docs/intent_classification.md`, `docs/EDGE_CASES.md`.
 

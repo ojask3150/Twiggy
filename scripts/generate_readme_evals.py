@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "evals" / "results"
 README = ROOT / "README.md"
+EVALS_DOC = ROOT / "docs" / "EVALS.md"
 START = "<!-- EVALS:START -->"
 END = "<!-- EVALS:END -->"
 
@@ -55,6 +56,30 @@ def pct(vals: list[float], p: float):
     vals = sorted(vals)
     idx = min(len(vals) - 1, max(0, int(round((p / 100) * (len(vals) - 1)))))
     return vals[idx]
+
+
+def format_counts(values) -> str:
+    if not values:
+        return "none"
+    if isinstance(values, dict):
+        return ", ".join(f"{key}: {value}" for key, value in values.items())
+    if isinstance(values, (list, tuple)):
+        return ", ".join(str(value) for value in values) or "none"
+    return str(values)
+
+
+def format_violations(violations) -> str:
+    if not violations:
+        return "none"
+    parts = []
+    for violation in violations:
+        if isinstance(violation, dict):
+            kind = violation.get("type") or "unknown"
+            detail = violation.get("detail")
+            parts.append(f"{kind}: {detail}" if detail else str(kind))
+        else:
+            parts.append(str(violation))
+    return ", ".join(parts) or "none"
 
 
 def sum_metric(records: list[dict], key: str) -> int:
@@ -140,7 +165,7 @@ def render() -> str:
     lines.append("")
     lines.append(f"- Overall success: **{f['statuses'].get('success', 0)}/{f['n']}** "
                  f"({100 * f['statuses'].get('success', 0) / f['n']:.1f}%)")
-    lines.append(f"- Violations by type: **{dict(f['violations']) or 'none'}**")
+    lines.append(f"- Violations by type: **{format_counts(dict(f['violations']))}**")
     lines.append(f"- Avg tool calls: **{f['avg_tools']}**")
     lines.append(f"- Latency: **p50 {f['p50']} ms**, **p95 {f['p95']} ms**")
     lines.append(f"- LLM calls: **{f['llm_calls']} total, avg {f['llm_calls'] / f['n']:.2f}/intent**; "
@@ -169,7 +194,7 @@ def render() -> str:
     lines.append("| Model role | Provider model | Temperature | Intents success | Violations | Avg tools | p50/p95 ms | LLM calls | Tokens |")
     lines.append("|---|---|---:|---:|---|---:|---|---:|---:|")
     lines.append(f"| primary | `{models.get('gemini')}` | {meta.get('temperature')} | "
-                 f"{f['statuses'].get('success', 0)}/{f['n']} | {dict(f['violations']) or 'none'} | "
+                 f"{f['statuses'].get('success', 0)}/{f['n']} | {format_counts(dict(f['violations']))} | "
                  f"{f['avg_tools']} | {f['p50']}/{f['p95']} | {f['llm_calls']} | {f['tokens_total']} |")
     lines.append("")
     lines.append("The second-model comparison (`LLM_PROVIDER_ORDER=groq,gemini`) was skipped under free-tier quota pressure; no numbers are fabricated.")
@@ -182,7 +207,7 @@ def render() -> str:
     for rid, scope in (("stage2-1", "full 40"), ("stage2-2", "full 40"),
                        ("stage2-3", "targeted 13 intents + 16 probes"), ("final-1", "full 40 + 22 extras")):
         s = summary(rid)
-        viol = dict(s["violations"]) or "none"
+        viol = format_counts(dict(s["violations"]))
         lines.append(f"| {rid} | {scope} | {s['statuses'].get('success', 0)}/{s['n']} | {viol} | "
                      f"{s['avg_tools']} | {s['p50']} | {s['p95']} | {s['tokens_intents']} | {CHANGES[rid]} |")
     lines.append("")
@@ -198,7 +223,7 @@ def render() -> str:
                             for t in r.get("trace") or [])
         text = " ".join((r.get("final_text") or "").split())[:320]
         lines.append(f"- **Intent {r.get('intent_id')}** (`{r.get('bucket')}`, `{r.get('status')}`): "
-                     f"{chk.get('violations')}. Reply: \"{text}\" Trace: `{trace}`.")
+                     f"{format_violations(chk.get('violations'))}. Reply: \"{text}\" Trace: `{trace}`.")
     lines.append("")
     lines.append("- **Intent 23 (honest remaining failure):** the model stopped after one menu lookup and claimed Pune had no Jain/gluten-free dishes; it was not patched after the behavior freeze and the checker was not weakened.")
     lines.append("- **Fixed earlier:** over-budget orders 7/21/27 (deterministic text-budget parser + verifier repair loop + default qty 1 prompt); absent-cuisine loop 29 (deterministic reply from the empty-search hint, no extra searches); wrong refusal claims 12/38 (backend empty-search hint names the allergen exclusion, prompt forbids unsupported absence claims); Hinglish reply to English user (checker `language` violation + strengthened prompt); malformed/duplicate restaurant ids and repeated menus (argument validation, per-turn menu/search caches); latency (persistent MCP session + deterministic fast paths).")
@@ -220,15 +245,48 @@ def render() -> str:
     return "\n".join(lines)
 
 
+def render_readme() -> str:
+    f = summary("final-1")
+    extras_total = len(f["extras"])
+    extras_success = sum(1 for r in f["extras"] if r.get("status") == "success")
+    infra_failures = f["statuses"].get("infra_failure", 0) + sum(
+        1 for r in f["extras"] if r.get("status") == "infra_failure"
+    )
+    failures = [r for r in f["intents"] if r["status"] != "success"]
+    failure_ids = sorted({r.get("intent_id") for r in failures if r.get("intent_id") is not None})
+    failure_violations = format_counts(dict(f["violations"]))
+    honest_failure = (
+        ", ".join(f"Intent {intent_id}" for intent_id in failure_ids)
+        + (f" ({failure_violations})" if failure_violations != "none" else "")
+        if failure_ids
+        else "none"
+    )
+    lines = [
+        f"### Eval summary (`final-1`)",
+        "",
+        "| Eval (`final-1`) | Result |",
+        "|---|---:|",
+        f"| Intents | {f['statuses'].get('success', 0)}/{f['n']} ({100 * f['statuses'].get('success', 0) / f['n']:.1f}%) |",
+        f"| Extras | {extras_success}/{extras_total} |",
+        f"| Infra failures | {infra_failures} |",
+        f"| Honest failure | {honest_failure} |",
+        "",
+        "Full breakdown, run metadata, progression, per-model comparison and failure analysis: [docs/EVALS.md](docs/EVALS.md).",
+    ]
+    return "\n".join(lines)
+
+
 def main() -> int:
     text = README.read_text(encoding="utf-8")
     if START not in text or END not in text:
         raise SystemExit("README eval markers missing")
     before = text.split(START)[0]
     after = text.split(END)[1]
-    body = render()
+    body = render_readme()
     README.write_text(f"{before}{START}\n{body}\n{END}{after}", encoding="utf-8")
-    print("README eval section updated from evals/results/*.jsonl")
+    EVALS_DOC.parent.mkdir(parents=True, exist_ok=True)
+    EVALS_DOC.write_text(f"# Eval report\n\n{render()}\n", encoding="utf-8")
+    print("README eval summary and docs/EVALS.md updated from evals/results/*.jsonl")
     return 0
 
 
